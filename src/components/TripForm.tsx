@@ -3,11 +3,12 @@ import { FOOD_STYLES, INTEREST_GROUPS, LIKING_LABELS, unavailableInterests } fro
 import { GATEWAYS } from '../data/gateways';
 import { endDate, formatDay, tomorrowISO, tripMonths } from '../lib/dates';
 import { durationNote, seasonNotes } from '../lib/season';
-import type { FoodStyleId, Gateway, InterestId, Liking, Pace, PriceLevel, SleepStyle, TripSettings } from '../types';
+import { gatewayOptions, planTransit } from '../planner/approach';
+import type { FoodStyleId, Gateway, Place, InterestId, Liking, Pace, PriceLevel, SleepStyle, TripSettings } from '../types';
 import { PlaceSearch } from './PlaceSearch';
 import { Field, NoteCard, Segmented, Stepper, Toggle } from './ui';
 
-const STEPS = ['Wann', 'Route', 'Camper', 'Vorlieben'] as const;
+const STEPS = ['Route', 'Wann', 'Camper', 'Vorlieben'] as const;
 const DAY_PRESETS = [7, 10, 14, 21, 28];
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 
@@ -52,8 +53,8 @@ export function TripForm({ initial, initialName, submitLabel, onSubmit, onCancel
       </nav>
 
       <div className="wizard-body">
-        {step === 0 && <WhenStep s={s} patch={patch} />}
-        {step === 1 && <RouteStep s={s} patch={patch} />}
+        {step === 0 && <RouteStep s={s} patch={patch} />}
+        {step === 1 && <WhenStep s={s} patch={patch} />}
         {step === 2 && <CamperStep s={s} patch={patch} patchPrefs={patchPrefs} />}
         {step === 3 && <PrefsStep s={s} patchPrefs={patchPrefs} name={name} setName={setName} />}
       </div>
@@ -85,6 +86,12 @@ export function TripForm({ initial, initialName, submitLabel, onSubmit, onCancel
 type StepProps = { s: TripSettings; patch: (p: Partial<TripSettings>) => void };
 
 function WhenStep({ s, patch }: StepProps) {
+  const transit = useMemo(() => {
+    if (!s.home) return null;
+    const maxT = s.transitMaxHours ?? 8;
+    return { out: planTransit(s.home, s.start, maxT, 'out').days.length, back: planTransit(s.home, s.end ?? s.start, maxT, 'back').days.length };
+  }, [s.home, s.start, s.end, s.transitMaxHours]);
+  const norwayDays = transit ? s.days - transit.out - transit.back : s.days;
   const notes = useMemo(() => {
     const d = durationNote(s.days);
     return [...(d ? [d] : []), ...seasonNotes(s.startDate, s.days, { heavy: s.camper.heavy })];
@@ -93,7 +100,7 @@ function WhenStep({ s, patch }: StepProps) {
   return (
     <section>
       <h2>Wann geht es los, und wie lange habt ihr Zeit?</h2>
-      <Field label="Erster Tag in Norwegen">
+      <Field label={s.home ? `Abfahrt in ${s.home.name}` : 'Erster Tag in Norwegen'}>
         <input
           type="date"
           value={s.startDate}
@@ -101,7 +108,14 @@ function WhenStep({ s, patch }: StepProps) {
           onChange={(e) => e.target.value && patch({ startDate: e.target.value })}
         />
       </Field>
-      <Field label="Reisedauer in Norwegen" hint={`${formatDay(s.startDate)} bis ${formatDay(endDate(s.startDate, s.days))}`}>
+      <Field
+        label={transit ? 'Reisedauer insgesamt, mit An- und Rückreise' : 'Reisedauer in Norwegen'}
+        hint={
+          transit
+            ? `${formatDay(s.startDate)} bis ${formatDay(endDate(s.startDate, s.days))} · Anreise ${transit.out} ${transit.out === 1 ? 'Tag' : 'Tage'}, Rückreise ${transit.back} ${transit.back === 1 ? 'Tag' : 'Tage'}, in Norwegen ${Math.max(0, norwayDays)} Tage`
+            : `${formatDay(s.startDate)} bis ${formatDay(endDate(s.startDate, s.days))}`
+        }
+      >
         <div className="chips">
           {DAY_PRESETS.map((d) => (
             <button key={d} type="button" className={`chip ${s.days === d ? 'on' : ''}`} onClick={() => patch({ days: d })}>
@@ -122,15 +136,30 @@ function WhenStep({ s, patch }: StepProps) {
   );
 }
 
-function GatewayPicker({ value, onChange, allowRound }: { value: Gateway | null; onChange: (g: Gateway | null) => void; allowRound?: boolean }) {
+function GatewayPicker({
+  value,
+  onChange,
+  allowRound,
+  home,
+  maxT,
+}: {
+  value: Gateway | null;
+  onChange: (g: Gateway | null) => void;
+  allowRound?: boolean;
+  home?: Place | null;
+  maxT: number;
+}) {
   const isEnd = !!allowRound;
+  const options = home ? gatewayOptions(home, maxT) : [];
+  const fastest = options[0]?.gateway.id;
+  const info = (g: Gateway) => options.find((o) => o.gateway.id === g.id);
   const custom = value && value.kind === 'custom' ? value : null;
   return (
     <div className="gateway-grid">
       {allowRound && (
         <button type="button" className={`gateway ${value === null ? 'on' : ''}`} onClick={() => onChange(null)}>
-          <strong>Rundreise</strong>
-          <span>zurück zum Start</span>
+          <strong>Gleicher Weg</strong>
+          <span>zurück wie hin</span>
         </button>
       )}
       {GATEWAYS.map((g) => (
@@ -140,6 +169,13 @@ function GatewayPicker({ value, onChange, allowRound }: { value: Gateway | null;
             {g.kind === 'ferry' ? '⛴️ ' : '🚐 '}
             {isEnd ? (g.back ?? g.via) : g.via}
           </span>
+          {info(g) && (
+            <span className="gateway-time">
+              {Math.round(info(g)!.driveHours)} Std. Fahrt
+              {g.crossingHours ? ` + ${String(g.crossingHours).replace('.', ',')} Std. Fähre${g.overnight ? ' (Nacht)' : ''}` : ''}
+            </span>
+          )}
+          {!isEnd && g.id === fastest && <span className="badge">Schnellste Anreise</span>}
         </button>
       ))}
       {custom && (
@@ -156,14 +192,34 @@ function GatewayPicker({ value, onChange, allowRound }: { value: Gateway | null;
 }
 
 function RouteStep({ s, patch }: StepProps) {
+  const maxT = s.transitMaxHours ?? 8;
   return (
     <section>
-      <h2>Wo startet ihr, und wo endet die Reise?</h2>
-      <Field label="Ankunft in Norwegen">
-        <GatewayPicker value={s.start} onChange={(g) => g && patch({ start: g })} />
+      <h2>Wo startet ihr, und wie kommt ihr nach Norwegen?</h2>
+      <Field label="Startort zu Hause" hint="Dann plane ich An- und Rückreise mit, inklusive Fähre.">
+        {s.home ? (
+          <div className="home-picked">
+            <span>
+              🏠 <strong>{s.home.name}</strong> {s.home.label && <span className="muted">{s.home.label}</span>}
+            </span>
+            <button type="button" className="link" onClick={() => patch({ home: null })}>
+              Ändern
+            </button>
+          </div>
+        ) : (
+          <PlaceSearch scope="europe" placeholder="z. B. München oder Postleitzahl …" onPick={(g) => patch({ home: { name: g.name, label: g.label, lat: g.lat, lon: g.lon } })} />
+        )}
       </Field>
-      <Field label="Ende der Reise" hint="Zum Beispiel ankommen in Oslo und von Bergen zurück.">
-        <GatewayPicker value={s.end} onChange={(end) => patch({ end: end && end.id === s.start.id ? null : end })} allowRound />
+      {s.home && (
+        <Field label="Höchstens fahren pro Tag auf der Anreise" hint="Auf Autobahnen schafft man mehr als in Norwegen.">
+          <Stepper value={maxT} min={3} max={12} step={0.5} unit="Std." format={(v) => v.toLocaleString('de-DE')} onChange={(transitMaxHours) => patch({ transitMaxHours })} />
+        </Field>
+      )}
+      <Field label={s.home ? 'Weg nach Norwegen' : 'Ankunft in Norwegen'}>
+        <GatewayPicker value={s.start} home={s.home} maxT={maxT} onChange={(g) => g && patch({ start: g })} />
+      </Field>
+      <Field label="Rückweg" hint="Zum Beispiel über Oslo hin und von Bergen zurück.">
+        <GatewayPicker value={s.end} home={s.home} maxT={maxT} onChange={(end) => patch({ end: end && end.id === s.start.id ? null : end })} allowRound />
       </Field>
     </section>
   );

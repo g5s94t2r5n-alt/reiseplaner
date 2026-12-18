@@ -33,9 +33,15 @@ export function TripView({ trip }: { trip: Trip }) {
           {formatRange(s.startDate, s.days)} · {s.days} Tage
         </p>
         <p className="trip-route">
+          {s.home && (
+            <>
+              <span>{s.home.name}</span>
+              <span aria-hidden>→</span>
+            </>
+          )}
           <span>{s.start.name}</span>
           <span aria-hidden>→</span>
-          <span>{s.end ? s.end.name : `zurück nach ${s.start.name}`}</span>
+          <span>{s.home ? `${(s.end ?? s.start).name} → ${s.home.name}` : s.end ? s.end.name : `zurück nach ${s.start.name}`}</span>
         </p>
         <div className="trip-head-actions">
           <button type="button" className="btn" onClick={() => go(`/reise/${trip.id}/bearbeiten`)}>

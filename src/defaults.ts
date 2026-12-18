@@ -15,6 +15,8 @@ export function defaultSettings(): TripSettings {
     days: 14,
     start: GATEWAYS[0],
     end: null,
+    home: null,
+    transitMaxHours: 8,
     camper: { lengthM: 7, heightM: 3, heavy: false },
     travelers: { adults: 2, children: 0, dog: false },
     prefs: {

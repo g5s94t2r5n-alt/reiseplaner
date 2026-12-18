@@ -3,7 +3,15 @@ import { searchNorway } from '../lib/geocode';
 import type { Gateway } from '../types';
 
 /** Freie Ortssuche in Norwegen für einen eigenen Start- oder Zielpunkt. */
-export function PlaceSearch({ onPick, placeholder }: { onPick: (g: Gateway) => void; placeholder?: string }) {
+export function PlaceSearch({
+  onPick,
+  placeholder,
+  scope = 'norway',
+}: {
+  onPick: (g: Gateway) => void;
+  placeholder?: string;
+  scope?: 'norway' | 'europe';
+}) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<Gateway[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -17,7 +25,7 @@ export function PlaceSearch({ onPick, placeholder }: { onPick: (g: Gateway) => v
     const ctrl = new AbortController();
     const t = setTimeout(() => {
       setLoading(true);
-      searchNorway(q, ctrl.signal)
+      searchNorway(q, ctrl.signal, scope)
         .then((r) => {
           setResults(r);
           setError(null);
@@ -31,7 +39,7 @@ export function PlaceSearch({ onPick, placeholder }: { onPick: (g: Gateway) => v
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [q]);
+  }, [q, scope]);
 
   return (
     <div className="place-search">

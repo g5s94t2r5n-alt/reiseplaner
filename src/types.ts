@@ -65,6 +65,12 @@ export interface Gateway extends Place {
   /** Gleicher Weg auf der Rückreise, z. B. "Fähre nach Kiel" */
   back?: string;
   kind: 'ferry' | 'road' | 'custom';
+  /** Abfahrtshafen außerhalb Norwegens */
+  port?: Place;
+  /** ungefähre Dauer der Überfahrt in Stunden */
+  crossingHours?: number;
+  /** Nachtfähre (Kabine) */
+  overnight?: boolean;
 }
 
 export interface Preferences {
@@ -80,10 +86,14 @@ export interface Preferences {
 }
 
 export interface TripSettings {
-  /** ISO-Datum YYYY-MM-DD, erster Tag in Norwegen */
+  /** ISO-Datum YYYY-MM-DD: Abfahrt zu Hause (mit `home`) bzw. erster Tag in Norwegen */
   startDate: string;
-  /** Anzahl Tage in Norwegen (inkl. An- und Abreisetag) */
+  /** Anzahl Reisetage: mit `home` die ganze Reise inkl. An- und Rückreise, sonst nur Norwegen */
   days: number;
+  /** Startort zu Hause; dann werden An- und Rückreise mitgeplant */
+  home?: Place | null;
+  /** höchstens so viele Stunden pro Tag auf der Anreise (Autobahn) */
+  transitMaxHours?: number;
   start: Gateway;
   /** null = Rundreise, zurück zum Start */
   end: Gateway | null;

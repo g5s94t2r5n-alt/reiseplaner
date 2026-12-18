@@ -8,6 +8,7 @@ import { useTrips } from '../store';
 import type { Place, Trip } from '../types';
 import { useLegs, useNearby } from './hooks';
 import type { RoutedLeg } from '../api/osrm';
+import type { Transit } from '../planner/approach';
 import { MapView } from './MapView';
 
 const fmtH = (h: number) => {
@@ -67,7 +68,7 @@ export function PlanView({ trip }: { trip: Trip }) {
           <span>Fahrzeit{ferries ? ` · ${ferries} Fähren` : ''}</span>
         </div>
       </div>
-      <MapView plan={plan} routed={routed} onSelect={select} />
+      <MapView plan={plan} routed={routed} home={trip.settings.home ?? null} onSelect={select} />
       {plan.warnings.map((w) => (
         <div key={w} className="note note-warn">
           <span className="note-icon" aria-hidden>
@@ -88,6 +89,7 @@ export function PlanView({ trip }: { trip: Trip }) {
 
       {tab === 'route' ? (
         <ol className="route">
+          {plan.transit && <TransitBox t={plan.transit.out} />}
           {plan.legs.map((leg, i) => (
             <li key={`${leg.from.name}-${leg.to.name}-${i}`}>
               <LegRow leg={leg} routed={routed[i]} maxH={trip.settings.prefs.maxDriveHours} />
@@ -104,8 +106,9 @@ export function PlanView({ trip }: { trip: Trip }) {
           ))}
           <li className="route-end">
             <span className="route-dot" aria-hidden />
-            <strong>{(trip.settings.end ?? trip.settings.start).name}</strong> · Ende der Reise
+            <strong>{(trip.settings.end ?? trip.settings.start).name}</strong> · {plan.transit ? 'Abschied von Norwegen' : 'Ende der Reise'}
           </li>
+          {plan.transit && <TransitBox t={plan.transit.back} />}
         </ol>
       ) : (
         <DayList plan={plan} />
@@ -142,6 +145,28 @@ export function PlanView({ trip }: { trip: Trip }) {
         </p>
       )}
     </div>
+  );
+}
+
+function TransitBox({ t }: { t: Transit }) {
+  const g = t.gateway;
+  const ferry = g.port ? `${t.direction === 'out' ? g.port.name : g.name} → ${t.direction === 'out' ? g.name : g.port.name}` : null;
+  return (
+    <li className="transit">
+      <strong>{t.direction === 'out' ? '🏠 Anreise' : '🏠 Rückreise'}</strong>
+      {t.driveHours > 0 && (
+        <div>
+          🚐 ca. {fmtH(t.driveHours)} · {fmtKm(t.km)} {t.direction === 'out' ? `bis ${t.via.name}` : `ab ${t.via.name}`} · {t.days.length}{' '}
+          {t.days.length === 1 ? 'Tag' : 'Tage'}
+        </div>
+      )}
+      {ferry && (
+        <div>
+          ⛴️ Fähre {ferry} · ca. {String(g.crossingHours).replace('.', ',')} Std.{g.overnight ? ' über Nacht' : ''}
+        </div>
+      )}
+      <div className="muted small">Fahrpläne und Preise beim Fährbetreiber prüfen und früh buchen.</div>
+    </li>
   );
 }
 
@@ -363,13 +388,19 @@ function DayList({ plan }: { plan: Plan }) {
             </div>
             <div>
               <div className="day-title">
-                {d.kind === 'stay' ? '🏕️ ' : '🚐 '}
+                {d.kind === 'stay' ? '🏕️ ' : d.kind === 'travel' ? '🏠 ' : '🚐 '}
                 {d.title}
                 {d.driveHours ? <span className="muted"> · ca. {fmtH(d.driveHours)}</span> : null}
               </div>
               {idea && <div className="muted small">Idee: {idea}</div>}
               {d.passBy && d.passBy.length > 0 && <div className="muted small">Halt: {d.passBy.map((p) => p.name).join(', ')}</div>}
+              {d.ferry && (
+                <div className="muted small">
+                  ⛴️ Fähre {d.ferry.from} → {d.ferry.to}, ca. {String(d.ferry.hours).replace('.', ',')} Std.{d.ferry.overnight ? ', Nacht an Bord' : ''}
+                </div>
+              )}
               {d.sleepAt === 'Unterwegs' && <div className="muted small">Übernachtung unterwegs</div>}
+              {d.sleepAt?.startsWith('bei ') && <div className="muted small">Übernachtung {d.sleepAt} (Fähre am nächsten Morgen)</div>}
             </div>
           </li>
         );

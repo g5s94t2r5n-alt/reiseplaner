@@ -3,6 +3,7 @@ import { addDays, tripMonths } from '../lib/dates';
 import { estimateHours, estimateKm } from '../lib/geo';
 import type { Feedback, GeoPoint, Pace, Place, TripSettings } from '../types';
 import { rankDestinations, type Scored } from './score';
+import { planTransit, type Transit, type TravelDay } from './approach';
 
 export interface PlannedStop {
   dest: Destination;
@@ -25,7 +26,7 @@ export interface Leg {
   passBy: Destination[];
 }
 
-export type DayKind = 'drive' | 'stay' | 'arrive' | 'depart';
+export type DayKind = 'drive' | 'stay' | 'arrive' | 'depart' | 'travel';
 
 export interface DayPlan {
   day: number;
@@ -38,9 +39,15 @@ export interface DayPlan {
   stopId?: string;
   legIndex?: number;
   passBy?: Destination[];
+  ferry?: TravelDay['ferry'];
 }
 
 export interface Plan {
+  /** An- und Rückreise von zu Hause (nur mit Startort) */
+  transit?: { out: Transit; back: Transit };
+  /** erster und letzter Tag in Norwegen */
+  norwayFrom: number;
+  norwayTo: number;
   stops: PlannedStop[];
   legs: Leg[];
   days: DayPlan[];
@@ -121,7 +128,7 @@ function improveOrder<T extends GeoPoint & { nights: number }>(
   return best;
 }
 
-export function planTrip(s: TripSettings, opts: PlanOptions = {}): Plan {
+function planNorway(s: TripSettings, opts: PlanOptions = {}): Plan {
   const hours = opts.hours ?? estimateHours;
   const months = tripMonths(s.startDate, s.days);
   const maxH = s.prefs.maxDriveHours;
@@ -266,6 +273,8 @@ export function planTrip(s: TripSettings, opts: PlanOptions = {}): Plan {
 
   const chosenIds = new Set(chosen.map((c) => c.sc.dest.id));
   return {
+    norwayFrom: 1,
+    norwayTo: days.length,
     stops,
     legs,
     days,
@@ -274,5 +283,57 @@ export function planTrip(s: TripSettings, opts: PlanOptions = {}): Plan {
     slackNights: slack,
     warnings,
     alternatives: ranked.filter((r) => !chosenIds.has(r.dest.id) && r.score > 0).slice(0, 8),
+  };
+}
+
+/** Plant die Reise; mit Startort zu Hause inklusive An- und Rückreise. */
+export function planTrip(s: TripSettings, opts: PlanOptions = {}): Plan {
+  if (!s.home) return planNorway(s, opts);
+  const maxT = s.transitMaxHours ?? 8;
+  const end = s.end ?? s.start;
+  const out = planTransit(s.home, s.start, maxT, 'out');
+  const back = planTransit(s.home, end, maxT, 'back');
+  const nOut = out.days.length;
+  const nBack = back.days.length;
+  const norwayDays = Math.max(1, s.days - nOut - nBack);
+  const inner = planNorway({ ...s, home: null, startDate: addDays(s.startDate, nOut), days: norwayDays }, opts);
+
+  const travelDay = (t: TravelDay, day: number): DayPlan => ({
+    day,
+    date: addDays(s.startDate, day - 1),
+    kind: 'travel',
+    sleepAt: t.sleepAt,
+    title: t.title,
+    driveHours: t.driveHours || undefined,
+    ferry: t.ferry,
+  });
+  const days: DayPlan[] = [
+    ...out.days.map((t, i) => travelDay(t, i + 1)),
+    ...inner.days.map((d) => ({ ...d, day: d.day + nOut })),
+  ];
+  // Kurze Fähre am Ankunftstag in Norwegen
+  if (s.start.port && !s.start.overnight && days[nOut]) {
+    days[nOut] = { ...days[nOut], ferry: { from: s.start.port.name, to: s.start.name, hours: s.start.crossingHours ?? 0, overnight: false } };
+  }
+  // Nachtfähre zurück legt am letzten Norwegen-Tag ab
+  const lastN = days[days.length - 1];
+  if (end.port && end.overnight && lastN) {
+    days[days.length - 1] = { ...lastN, sleepAt: 'Auf der Fähre', ferry: { from: end.name, to: end.port.name, hours: end.crossingHours ?? 0, overnight: true } };
+  }
+  const startBack = days.length + 1;
+  back.days.forEach((t, i) => days.push(travelDay(t, startBack + i)));
+
+  const warnings = inner.warnings.slice();
+  if (s.days - nOut - nBack < 4) {
+    warnings.unshift(`An- und Rückreise brauchen zusammen etwa ${nOut + nBack} Tage. Für Norwegen bleiben nur ${Math.max(0, s.days - nOut - nBack)} Tage.`);
+  }
+  return {
+    ...inner,
+    transit: { out, back },
+    norwayFrom: nOut + 1,
+    norwayTo: nOut + norwayDays,
+    stops: inner.stops.map((st) => ({ ...st, arriveDay: st.arriveDay + nOut })),
+    days,
+    warnings,
   };
 }

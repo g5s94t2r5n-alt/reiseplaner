@@ -839,3 +839,38 @@ a {
     height: 420px;
   }
 }
+
+.gateway-time {
+  font-size: 0.78rem;
+  color: var(--ink) !important;
+}
+.gateway .badge {
+  justify-self: start;
+  background: var(--tip-bg);
+  color: var(--moss) !important;
+  font-weight: 600;
+}
+.home-picked {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.7rem 0.8rem;
+}
+.transit {
+  background: var(--info-bg);
+  border-radius: var(--radius);
+  padding: 0.8rem 1rem;
+  margin: 0.4rem 0;
+  font-size: 0.92rem;
+}
+.transit strong {
+  display: block;
+  margin-bottom: 0.2rem;
+}
+.day-travel .day-title {
+  color: var(--fjord);
+}

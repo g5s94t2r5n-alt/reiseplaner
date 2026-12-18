@@ -3,6 +3,8 @@ import L from 'leaflet';
 import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip, useMap } from 'react-leaflet';
 import type { RoutedLeg } from '../api/osrm';
 import type { Plan } from '../planner/plan';
+import type { Transit } from '../planner/approach';
+import type { Place } from '../types';
 
 function Fit({ points }: { points: [number, number][] }) {
   const map = useMap();
@@ -15,7 +17,17 @@ function Fit({ points }: { points: [number, number][] }) {
 }
 
 /** Übersichtskarte: Route (echt, sobald geladen, sonst Luftlinie) und Ziele. */
-export function MapView({ plan, routed, onSelect }: { plan: Plan; routed: (RoutedLeg | null)[]; onSelect?: (id: string) => void }) {
+export function MapView({
+  plan,
+  routed,
+  home,
+  onSelect,
+}: {
+  plan: Plan;
+  routed: (RoutedLeg | null)[];
+  home: Place | null;
+  onSelect?: (id: string) => void;
+}) {
   const pts: [number, number][] = [
     [plan.legs[0]?.from.lat ?? 60, plan.legs[0]?.from.lon ?? 10],
     ...plan.legs.map((l) => [l.to.lat, l.to.lon] as [number, number]),
@@ -52,8 +64,28 @@ export function MapView({ plan, routed, onSelect }: { plan: Plan; routed: (Route
         <CircleMarker center={pts[0]} radius={7} pathOptions={{ color: '#fff', fillColor: '#2f6b55', fillOpacity: 1, weight: 2 }}>
           <Tooltip>Start: {plan.legs[0]?.from.name}</Tooltip>
         </CircleMarker>
+        {home && plan.transit && (
+          <>
+            {[plan.transit.out, plan.transit.back].map((t, i) => (
+              <TransitLines key={i} t={t} home={home} />
+            ))}
+            <CircleMarker center={[home.lat, home.lon]} radius={7} pathOptions={{ color: '#fff', fillColor: '#18252e', fillOpacity: 1, weight: 2 }}>
+              <Tooltip>Zu Hause: {home.name}</Tooltip>
+            </CircleMarker>
+          </>
+        )}
         <Fit points={pts} />
       </MapContainer>
     </div>
+  );
+}
+
+function TransitLines({ t, home }: { t: Transit; home: Place }) {
+  const g = t.gateway;
+  return (
+    <>
+      <Polyline positions={[[home.lat, home.lon], [t.via.lat, t.via.lon]]} pathOptions={{ color: '#5b6b74', weight: 3, dashArray: '4 8' }} />
+      {g.port && <Polyline positions={[[g.port.lat, g.port.lon], [g.lat, g.lon]]} pathOptions={{ color: '#5fa6c4', weight: 3, dashArray: '2 6' }} />}
+    </>
   );
 }
