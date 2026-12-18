@@ -9,12 +9,12 @@ interface TripState {
   deleteTrip: (id: string) => void;
 }
 
-/** Alle Trips werden lokal im Browser (IndexedDB) gespeichert – kein Konto, kein Server. */
+/** Trips liegen nur lokal im Browser (IndexedDB): kein Konto, kein Server. */
 export const useTrips = create<TripState>()(
   persist(
     (setState) => ({
       trips: {},
-      saveTrip: (trip) => setState((s) => ({ trips: { ...s.trips, [trip.id]: trip } })),
+      saveTrip: (trip) => setState((s) => ({ trips: { ...s.trips, [trip.id]: { ...trip, updatedAt: Date.now() } } })),
       deleteTrip: (id) =>
         setState((s) => {
           const trips = { ...s.trips };
@@ -23,7 +23,7 @@ export const useTrips = create<TripState>()(
         }),
     }),
     {
-      name: 'reiseplaner-trips',
+      name: 'norwegen-camper-trips',
       version: 1,
       storage: createJSONStorage(() => ({
         getItem: async (k) => ((await get(k)) as string | undefined) ?? null,

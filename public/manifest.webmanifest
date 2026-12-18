@@ -1,7 +1,7 @@
 {
-  "name": "Reiseplaner – Roadtrips, Camping & Backpacking",
-  "short_name": "Reiseplaner",
-  "description": "Plant Routen mit mehreren Stops, empfiehlt Aufenthaltsdauer und Unterkünfte.",
+  "name": "Norwegen-Camper – Reiseplaner",
+  "short_name": "Norwegen-Camper",
+  "description": "Plant Camper-Reisen durch Norwegen: Orte, Aktivitäten, Restaurants, Fähren und Stellplätze.",
   "lang": "de",
   "start_url": "./",
   "scope": "./",

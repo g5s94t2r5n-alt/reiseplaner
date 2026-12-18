@@ -1,250 +1,322 @@
-import { useState } from 'react';
-import type { Interest, Pace, Place, Region, TravelStyle, TripSettings } from '../types';
-import { toRegion, type SearchResult } from '../api/geocode';
-import { planTrip } from '../planner/plan';
-import { DEFAULT_MAX_DRIVE, INTEREST_LABELS, PACE_LABELS, STYLE_LABELS } from '../planner/profiles';
-import { useTrips } from '../store';
-import { navigate } from '../nav';
+import { useMemo, useState } from 'react';
+import { FOOD_STYLES, INTEREST_GROUPS, LIKING_LABELS, unavailableInterests } from '../data/interests';
+import { GATEWAYS } from '../data/gateways';
+import { endDate, formatDay, tomorrowISO, tripMonths } from '../lib/dates';
+import { durationNote, seasonNotes } from '../lib/season';
+import type { FoodStyleId, Gateway, InterestId, Liking, Pace, PriceLevel, SleepStyle, TripSettings } from '../types';
 import { PlaceSearch } from './PlaceSearch';
-import { MapView } from './MapView';
-import { Progress } from './Progress';
-import { NumberField } from './NumberField';
-import { useIsMobile } from './useMediaQuery';
+import { Field, NoteCard, Segmented, Stepper, Toggle } from './ui';
 
-function isoInDays(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const STEPS = ['Wann', 'Route', 'Camper', 'Vorlieben'] as const;
+const DAY_PRESETS = [7, 10, 14, 21, 28];
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+
+export function suggestedName(s: TripSettings): string {
+  const m = tripMonths(s.startDate, s.days)[0];
+  return `Norwegen ${MONTHS[m - 1]} ${s.startDate.slice(0, 4)}`;
 }
 
-const toPlace = (r: SearchResult): Place => ({ name: r.name, label: r.label, lat: r.lat, lon: r.lon });
-
-/** Länder mit Überseegebieten haben riesige Bounding-Boxen → für die Karte um das Zentrum begrenzen. */
-function displayBbox(region: Region | null): Region['bbox'] {
-  if (!region?.bbox) return region ? [region.center.lon - 3, region.center.lat - 2, region.center.lon + 3, region.center.lat + 2] : undefined;
-  const [w, s, e, n] = region.bbox;
-  if (n - s > 30 || e - w > 45 || e < w) {
-    const c = region.center;
-    return [c.lon - 15, c.lat - 9, c.lon + 15, c.lat + 9];
-  }
-  return region.bbox;
+interface Props {
+  initial: TripSettings;
+  initialName?: string;
+  submitLabel: string;
+  onSubmit: (settings: TripSettings, name: string) => void;
+  onCancel: () => void;
 }
 
-export function TripForm() {
-  const saveTrip = useTrips((s) => s.saveTrip);
-  const isMobile = useIsMobile();
-  const [region, setRegion] = useState<Region | null>(null);
-  const [start, setStart] = useState<Place | null>(null);
-  const [roundtrip, setRoundtrip] = useState(true);
-  const [end, setEnd] = useState<Place | null>(null);
-  const [startDate, setStartDate] = useState(isoInDays(14));
-  const [nights, setNights] = useState(14);
-  const [style, setStyle] = useState<TravelStyle>('camper');
-  const [pace, setPace] = useState<Pace>('normal');
-  const [maxDrive, setMaxDrive] = useState(DEFAULT_MAX_DRIVE.camper);
-  const [driveTouched, setDriveTouched] = useState(false);
-  const [interests, setInterests] = useState<Interest[]>(['nature']);
-  const [wildCamping, setWildCamping] = useState(true);
-  const [travelers, setTravelers] = useState(2);
-  const [progress, setProgress] = useState<string[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function TripForm({ initial, initialName, submitLabel, onSubmit, onCancel }: Props) {
+  const [s, setS] = useState<TripSettings>(initial);
+  const [step, setStep] = useState(0);
+  const [name, setName] = useState(initialName ?? '');
 
-  const valid = !!region && !!start && (roundtrip || !!end) && nights >= 1;
+  const patch = (p: Partial<TripSettings>) => setS((prev) => ({ ...prev, ...p }));
+  const patchPrefs = (p: Partial<TripSettings['prefs']>) => setS((prev) => ({ ...prev, prefs: { ...prev.prefs, ...p } }));
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!valid) return;
-    const settings: TripSettings = {
-      region: { ...region! },
-      start: start!,
-      end: roundtrip ? null : end,
-      startDate,
-      nights,
-      style,
-      pace,
-      maxDriveHours: maxDrive,
-      interests,
-      wildCamping: style === 'camper' || style === 'tent' ? wildCamping : false,
-      travelers,
-    };
-    setError(null);
-    setProgress([]);
-    try {
-      const trip = await planTrip(settings, (msg) => setProgress((p) => [...(p ?? []), msg]));
-      saveTrip(trip);
-      navigate({ name: 'trip', id: trip.id });
-    } catch (err) {
-      setError((err as Error).message);
-      setProgress(null);
-    }
-  };
-
-  const toggleInterest = (i: Interest) =>
-    setInterests((cur) => (cur.includes(i) ? cur.filter((x) => x !== i) : [...cur, i]));
+  const last = step === STEPS.length - 1;
 
   return (
-    <main className={`layout ${isMobile ? 'm-plan' : ''}`}>
-      <section className="panel">
-        {progress ? (
-          <Progress title="Dein Trip wird geplant" steps={progress} />
+    <div className="wizard">
+      <nav className="wizard-steps" aria-label="Schritte">
+        {STEPS.map((label, i) => (
+          <button
+            key={label}
+            type="button"
+            className={i === step ? 'on' : i < step ? 'done' : ''}
+            onClick={() => setStep(i)}
+            aria-current={i === step ? 'step' : undefined}
+          >
+            <span className="wizard-num">{i + 1}</span>
+            {label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="wizard-body">
+        {step === 0 && <WhenStep s={s} patch={patch} />}
+        {step === 1 && <RouteStep s={s} patch={patch} />}
+        {step === 2 && <CamperStep s={s} patch={patch} patchPrefs={patchPrefs} />}
+        {step === 3 && <PrefsStep s={s} patchPrefs={patchPrefs} name={name} setName={setName} />}
+      </div>
+
+      <div className="wizard-actions">
+        {step === 0 ? (
+          <button type="button" className="btn ghost" onClick={onCancel}>
+            Abbrechen
+          </button>
         ) : (
-          <form onSubmit={submit} className="form">
-            <h1>Neuer Trip</h1>
-            <p className="muted">
-              Wähle Land oder Region, Start und Zeitraum. Der Planer schlägt Stops, Aufenthaltsdauer und Unterkünfte vor,
-              und du kannst danach alles anpassen.
-            </p>
-
-            <PlaceSearch
-              label="Wohin? (Land oder Region)"
-              placeholder="z. B. Norwegen, Toskana, Schottland …"
-              regionsOnly
-              autoFocus={!isMobile}
-              value={region}
-              onChange={(r) => setRegion(r ? toRegion(r) : null)}
-            />
-
-            <PlaceSearch
-              label="Start"
-              placeholder="z. B. München oder Flughafen Oslo"
-              value={start}
-              bias={region?.center}
-              onChange={(r) => setStart(r ? toPlace(r) : null)}
-            />
-
-            <label className="check">
-              <input type="checkbox" checked={roundtrip} onChange={(e) => setRoundtrip(e.target.checked)} />
-              Rundreise (zurück zum Start)
-            </label>
-            {!roundtrip && (
-              <PlaceSearch
-                label="Ziel"
-                placeholder="Wo endet die Reise?"
-                value={end}
-                bias={region?.center}
-                onChange={(r) => setEnd(r ? toPlace(r) : null)}
-              />
-            )}
-
-            <div className="row">
-              <div className="field">
-                <label htmlFor="startDate">Abreise</label>
-                <input id="startDate" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
-              </div>
-              <NumberField id="nights" label="Nächte" className="field-narrow" value={nights} min={1} max={120} onChange={setNights} />
-              <NumberField
-                id="travelers"
-                label="Personen"
-                className="field-narrow"
-                value={travelers}
-                min={1}
-                max={16}
-                onChange={setTravelers}
-              />
-            </div>
-
-            <fieldset className="field">
-              <legend>Reiseart</legend>
-              <div className="tiles">
-                {(Object.keys(STYLE_LABELS) as TravelStyle[]).map((s) => (
-                  <button
-                    type="button"
-                    key={s}
-                    className={`tile ${style === s ? 'on' : ''}`}
-                    aria-pressed={style === s}
-                    onClick={() => {
-                      setStyle(s);
-                      if (!driveTouched) setMaxDrive(DEFAULT_MAX_DRIVE[s]);
-                    }}
-                  >
-                    <span className="tile-icon">{STYLE_LABELS[s].icon}</span>
-                    <span>{STYLE_LABELS[s].label}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="muted small">{STYLE_LABELS[style].hint}</div>
-              {(style === 'camper' || style === 'tent') && (
-                <label className="check small wild-toggle">
-                  <input type="checkbox" checked={wildCamping} onChange={(e) => setWildCamping(e.target.checked)} />
-                  {style === 'tent' ? 'Wildcampen' : 'Freistehen'} einbeziehen, wo es erlaubt ist (plus kostenlose Plätze und
-                  Schutzhütten)
-                </label>
-              )}
-            </fieldset>
-
-            <fieldset className="field">
-              <legend>Tempo</legend>
-              <div className="segmented">
-                {(Object.keys(PACE_LABELS) as Pace[]).map((p) => (
-                  <button
-                    type="button"
-                    key={p}
-                    className={pace === p ? 'on' : ''}
-                    aria-pressed={pace === p}
-                    onClick={() => setPace(p)}
-                  >
-                    {PACE_LABELS[p].label}
-                  </button>
-                ))}
-              </div>
-              <div className="muted small">{PACE_LABELS[pace].hint}</div>
-            </fieldset>
-
-            <div className="field">
-              <label htmlFor="drive">
-                Max. {style === 'backpacker' ? 'Reisezeit' : 'Fahrzeit'} pro Tag: <strong>{maxDrive} h</strong>
-              </label>
-              <input
-                id="drive"
-                type="range"
-                min={1.5}
-                max={10}
-                step={0.5}
-                value={maxDrive}
-                onChange={(e) => {
-                  setMaxDrive(Number(e.target.value));
-                  setDriveTouched(true);
-                }}
-              />
-            </div>
-
-            <fieldset className="field">
-              <legend>Interessen</legend>
-              <div className="chips">
-                {(Object.keys(INTEREST_LABELS) as Interest[]).map((i) => (
-                  <button
-                    type="button"
-                    key={i}
-                    className={`chip ${interests.includes(i) ? 'on' : ''}`}
-                    aria-pressed={interests.includes(i)}
-                    onClick={() => toggleInterest(i)}
-                  >
-                    {INTEREST_LABELS[i].icon} {INTEREST_LABELS[i].label}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-
-            {error && <div className="alert error">{error}</div>}
-
-            <button className="btn btn-primary btn-block" type="submit" disabled={!valid}>
-              Route planen
-            </button>
-            {!valid && <div className="muted small center">Region und Start auswählen{!roundtrip && ' sowie Ziel'}.</div>}
-          </form>
+          <button type="button" className="btn ghost" onClick={() => setStep(step - 1)}>
+            Zurück
+          </button>
         )}
-      </section>
-      {/* Am Handy keine Karte: sie würde das Formular verdecken und zeigt hier nur den Startpunkt */}
-      {!isMobile && (
-        <section className="map-wrap">
-          <MapView
-            start={start}
-            end={roundtrip ? start : end}
-            bbox={displayBbox(region)}
-            fitKey={`${start?.lat}-${end?.lat}-${roundtrip}`}
-          />
-        </section>
+        {last ? (
+          <button type="button" className="btn primary" onClick={() => onSubmit(s, name.trim() || suggestedName(s))}>
+            {submitLabel}
+          </button>
+        ) : (
+          <button type="button" className="btn primary" onClick={() => setStep(step + 1)}>
+            Weiter
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type StepProps = { s: TripSettings; patch: (p: Partial<TripSettings>) => void };
+
+function WhenStep({ s, patch }: StepProps) {
+  const notes = useMemo(() => {
+    const d = durationNote(s.days);
+    return [...(d ? [d] : []), ...seasonNotes(s.startDate, s.days, { heavy: s.camper.heavy })];
+  }, [s.startDate, s.days, s.camper.heavy]);
+
+  return (
+    <section>
+      <h2>Wann geht es los, und wie lange habt ihr Zeit?</h2>
+      <Field label="Erster Tag in Norwegen">
+        <input
+          type="date"
+          value={s.startDate}
+          min={tomorrowISO()}
+          onChange={(e) => e.target.value && patch({ startDate: e.target.value })}
+        />
+      </Field>
+      <Field label="Reisedauer in Norwegen" hint={`${formatDay(s.startDate)} bis ${formatDay(endDate(s.startDate, s.days))}`}>
+        <div className="chips">
+          {DAY_PRESETS.map((d) => (
+            <button key={d} type="button" className={`chip ${s.days === d ? 'on' : ''}`} onClick={() => patch({ days: d })}>
+              {d % 7 === 0 ? `${d / 7} ${d === 7 ? 'Woche' : 'Wochen'}` : `${d} Tage`}
+            </button>
+          ))}
+        </div>
+        <Stepper value={s.days} min={3} max={60} unit="Tage" onChange={(days) => patch({ days })} />
+      </Field>
+      {notes.length > 0 && (
+        <div className="notes">
+          {notes.map((n) => (
+            <NoteCard key={n.id} note={n} />
+          ))}
+        </div>
       )}
-    </main>
+    </section>
+  );
+}
+
+function GatewayPicker({ value, onChange, allowRound }: { value: Gateway | null; onChange: (g: Gateway | null) => void; allowRound?: boolean }) {
+  const isEnd = !!allowRound;
+  const custom = value && value.kind === 'custom' ? value : null;
+  return (
+    <div className="gateway-grid">
+      {allowRound && (
+        <button type="button" className={`gateway ${value === null ? 'on' : ''}`} onClick={() => onChange(null)}>
+          <strong>Rundreise</strong>
+          <span>zurück zum Start</span>
+        </button>
+      )}
+      {GATEWAYS.map((g) => (
+        <button key={g.id} type="button" className={`gateway ${value?.id === g.id ? 'on' : ''}`} onClick={() => onChange(g)}>
+          <strong>{g.name}</strong>
+          <span>
+            {g.kind === 'ferry' ? '⛴️ ' : '🚐 '}
+            {isEnd ? (g.back ?? g.via) : g.via}
+          </span>
+        </button>
+      ))}
+      {custom && (
+        <button type="button" className="gateway on">
+          <strong>{custom.name}</strong>
+          <span>📍 {custom.label || 'Eigener Ort'}</span>
+        </button>
+      )}
+      <div className="gateway-search">
+        <PlaceSearch onPick={onChange} placeholder="Anderer Ort …" />
+      </div>
+    </div>
+  );
+}
+
+function RouteStep({ s, patch }: StepProps) {
+  return (
+    <section>
+      <h2>Wo startet ihr, und wo endet die Reise?</h2>
+      <Field label="Ankunft in Norwegen">
+        <GatewayPicker value={s.start} onChange={(g) => g && patch({ start: g })} />
+      </Field>
+      <Field label="Ende der Reise" hint="Zum Beispiel ankommen in Oslo und von Bergen zurück.">
+        <GatewayPicker value={s.end} onChange={(end) => patch({ end: end && end.id === s.start.id ? null : end })} allowRound />
+      </Field>
+    </section>
+  );
+}
+
+function CamperStep({ s, patch, patchPrefs }: StepProps & { patchPrefs: (p: Partial<TripSettings['prefs']>) => void }) {
+  const c = s.camper;
+  const t = s.travelers;
+  const p = s.prefs;
+  return (
+    <section>
+      <h2>Euer Camper und wie ihr reist</h2>
+      <div className="grid2">
+        <Field label="Länge" hint="Wichtig für enge Straßen und Fährpreise">
+          <Stepper value={c.lengthM} min={4} max={12} step={0.5} unit="m" format={(v) => v.toLocaleString('de-DE')} onChange={(lengthM) => patch({ camper: { ...c, lengthM } })} />
+        </Field>
+        <Field label="Höhe">
+          <Stepper value={c.heightM} min={2} max={4} step={0.1} unit="m" format={(v) => v.toLocaleString('de-DE', { minimumFractionDigits: 1 })} onChange={(heightM) => patch({ camper: { ...c, heightM } })} />
+        </Field>
+      </div>
+      <Toggle checked={c.heavy} onChange={(heavy) => patch({ camper: { ...c, heavy } })} label="Schwerer als 3,5 t" />
+
+      <div className="grid2">
+        <Field label="Erwachsene">
+          <Stepper value={t.adults} min={1} max={8} onChange={(adults) => patch({ travelers: { ...t, adults } })} />
+        </Field>
+        <Field label="Kinder">
+          <Stepper value={t.children} min={0} max={8} onChange={(children) => patch({ travelers: { ...t, children } })} />
+        </Field>
+      </div>
+      <Toggle checked={t.dog} onChange={(dog) => patch({ travelers: { ...t, dog } })} label="Hund dabei" />
+
+      <Field label="Höchstens fahren pro Tag" hint="Fähren zählen mit. In Norwegen schafft man im Schnitt nur 50–60 km pro Stunde.">
+        <Stepper value={p.maxDriveHours} min={1} max={8} step={0.5} unit="Std." format={(v) => v.toLocaleString('de-DE')} onChange={(maxDriveHours) => patchPrefs({ maxDriveHours })} />
+      </Field>
+      <Field label="Tempo">
+        <Segmented<Pace>
+          value={p.pace}
+          onChange={(pace) => patchPrefs({ pace })}
+          options={[
+            { value: 'relaxed', label: 'Gemütlich', title: 'Länger an einem Ort bleiben' },
+            { value: 'normal', label: 'Normal' },
+            { value: 'fast', label: 'Viel sehen', title: 'Öfter weiterfahren' },
+          ]}
+        />
+      </Field>
+      <Field label="Ruhetag ohne Fahren">
+        <Segmented<number>
+          value={p.restDayEvery}
+          onChange={(restDayEvery) => patchPrefs({ restDayEvery })}
+          options={[
+            { value: 0, label: 'Keiner' },
+            { value: 5, label: 'Alle 5 Tage' },
+            { value: 4, label: 'Alle 4' },
+            { value: 3, label: 'Alle 3' },
+          ]}
+        />
+      </Field>
+      <Field label="Übernachten">
+        <Segmented<SleepStyle>
+          value={p.sleep}
+          onChange={(sleep) => patchPrefs({ sleep })}
+          options={[
+            { value: 'campsite', label: 'Campingplätze' },
+            { value: 'mixed', label: 'Gemischt' },
+            { value: 'wild', label: 'Möglichst frei' },
+          ]}
+        />
+      </Field>
+    </section>
+  );
+}
+
+function PrefsStep({
+  s,
+  patchPrefs,
+  name,
+  setName,
+}: {
+  s: TripSettings;
+  patchPrefs: (p: Partial<TripSettings['prefs']>) => void;
+  name: string;
+  setName: (n: string) => void;
+}) {
+  const p = s.prefs;
+  const offSeason = new Set(unavailableInterests(tripMonths(s.startDate, s.days)).map((i) => i.id));
+  const setLiking = (id: InterestId, v: Liking) => patchPrefs({ interests: { ...p.interests, [id]: v } });
+  const toggleFood = (id: FoodStyleId) =>
+    patchPrefs({ food: p.food.includes(id) ? p.food.filter((f) => f !== id) : [...p.food, id] });
+
+  return (
+    <section>
+      <h2>Was gefällt euch?</h2>
+      <p className="lead">Je genauer, desto besser passen die Vorschläge. Später könnt ihr einzelne Vorschläge mit 👍 oder 👎 bewerten.</p>
+      {INTEREST_GROUPS.map((g) => (
+        <div key={g.title} className="interest-group">
+          <h3>{g.title}</h3>
+          {g.items.map((i) => {
+            const v = (p.interests[i.id] ?? 0) as Liking;
+            const off = offSeason.has(i.id);
+            return (
+              <div key={i.id} className={`interest ${off ? 'off' : ''} ${v > 0 ? 'liked' : v < 0 ? 'disliked' : ''}`}>
+                <div className="interest-text">
+                  <span className="interest-icon" aria-hidden>
+                    {i.icon}
+                  </span>
+                  <div>
+                    <strong>{i.label}</strong>
+                    <span>{off ? 'Nicht in eurem Reisezeitraum' : i.hint}</span>
+                  </div>
+                </div>
+                <Segmented<Liking>
+                  className="liking"
+                  label={i.label}
+                  value={v}
+                  onChange={(nv) => setLiking(i.id, nv)}
+                  options={([-1, 0, 1, 2] as Liking[]).map((l) => ({
+                    value: l,
+                    title: LIKING_LABELS[l],
+                    label: l === -1 ? '👎' : l === 0 ? '–' : l === 1 ? '👍' : '❤️',
+                  }))}
+                />
+              </div>
+            );
+          })}
+        </div>
+      ))}
+
+      <div className="interest-group">
+        <h3>Essen gehen</h3>
+        <div className="chips">
+          {FOOD_STYLES.map((f) => (
+            <button key={f.id} type="button" className={`chip ${p.food.includes(f.id) ? 'on' : ''}`} onClick={() => toggleFood(f.id)}>
+              {f.icon} {f.label}
+            </button>
+          ))}
+        </div>
+        <Field label="Preisniveau" hint="Essen gehen ist in Norwegen teuer: ein Hauptgericht kostet oft 25–40 €.">
+          <Segmented<PriceLevel>
+            value={p.priceLevel}
+            onChange={(priceLevel) => patchPrefs({ priceLevel })}
+            options={[
+              { value: 1, label: 'Günstig' },
+              { value: 2, label: 'Mittel' },
+              { value: 3, label: 'Gehoben' },
+            ]}
+          />
+        </Field>
+      </div>
+
+      <Field label="Name der Reise">
+        <input type="text" value={name} placeholder={suggestedName(s)} onChange={(e) => setName(e.target.value)} />
+      </Field>
+    </section>
   );
 }

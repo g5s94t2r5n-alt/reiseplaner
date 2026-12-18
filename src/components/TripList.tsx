@@ -1,62 +1,38 @@
+import { formatRange } from '../lib/dates';
 import { useTrips } from '../store';
-import { formatDate } from '../planner/itinerary';
-import { STYLE_LABELS } from '../planner/profiles';
-import { buildItinerary } from '../planner/itinerary';
-import { formatKm } from '../lib/geo';
+import { go } from '../nav';
 
 export function TripList() {
-  const trips = useTrips((s) => s.trips);
-  const deleteTrip = useTrips((s) => s.deleteTrip);
-  const list = Object.values(trips).sort((a, b) => b.updatedAt - a.updatedAt);
-
+  const trips = Object.values(useTrips((s) => s.trips)).sort((a, b) => b.updatedAt - a.updatedAt);
   return (
-    <main className="page">
-      <div className="hero">
-        <h1>Roadtrips, Backpacking und Camping mit mehreren Stops</h1>
-        <p className="muted">
-          Land oder Region wählen, Zeitraum angeben: Der Planer schlägt eine Route mit sinnvollen Etappen vor, empfiehlt,
-          wie lange du wo bleibst, und zeigt passende Unterkünfte, vom Stellplatz bis zum Hostel.
+    <div className="home">
+      <section className="hero">
+        <h1>Mit dem Camper durch Norwegen</h1>
+        <p>
+          Sag mir, wann ihr fahrt, wie lange ihr Zeit habt und was euch gefällt. Ich schlage Orte, Aktivitäten und
+          Restaurants vor und plane die Route mit Fähren und Stellplätzen.
         </p>
-        <a href="#/new" className="btn btn-primary">
-          Neuen Trip planen
-        </a>
-      </div>
-
-      {list.length > 0 && (
-        <>
-          <h2>Meine Trips</h2>
-          <div className="trip-grid">
-            {list.map((t) => {
-              const sum = buildItinerary(t);
-              return (
-                <article key={t.id} className="card trip-card">
-                  <a href={`#/trip/${t.id}`} className="trip-card-link">
-                    <div className="trip-card-icon">{STYLE_LABELS[t.settings.style].icon}</div>
-                    <div>
-                      <h3>{t.name}</h3>
-                      <div className="muted small">
-                        {formatDate(t.settings.startDate, false)} – {formatDate(sum.endDate, false)} · {t.stops.length}{' '}
-                        Stops · {formatKm(sum.totalKm)}
-                      </div>
-                      <div className="small">{t.stops.map((s) => s.name).join(' → ')}</div>
-                    </div>
-                  </a>
-                  <button
-                    className="icon-btn"
-                    title="Trip löschen"
-                    aria-label={`Trip ${t.name} löschen`}
-                    onClick={() => {
-                      if (confirm(`„${t.name}“ wirklich löschen?`)) deleteTrip(t.id);
-                    }}
-                  >
-                    🗑
-                  </button>
-                </article>
-              );
-            })}
-          </div>
-        </>
+        <button type="button" className="btn primary big" onClick={() => go('/neu')}>
+          Neue Reise planen
+        </button>
+      </section>
+      {trips.length > 0 && (
+        <section>
+          <h2>Eure Reisen</h2>
+          <ul className="trip-list">
+            {trips.map((t) => (
+              <li key={t.id}>
+                <button type="button" onClick={() => go(`/reise/${t.id}`)}>
+                  <strong>{t.name}</strong>
+                  <span>
+                    {formatRange(t.settings.startDate, t.settings.days)} · {t.settings.days} Tage · ab {t.settings.start.name}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
-    </main>
+    </div>
   );
 }

@@ -3,7 +3,7 @@
  * auch ohne Netz geöffnet werden können. Daten (Trips, API-Antworten) liegen ohnehin
  * in IndexedDB. Externe Dienste (Karten, Routing …) werden nicht abgefangen.
  */
-const CACHE = 'reiseplaner-v2';
+const CACHE = 'norwegen-camper-v1';
 const STATIC = /\/assets\/|\.(png|webmanifest)$/;
 
 self.addEventListener('install', (event) => {

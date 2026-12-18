@@ -1,26 +1,20 @@
-export type View =
-  | { name: 'list' }
-  | { name: 'new' }
-  | { name: 'trip'; id: string }
-  | { name: 'import'; data: string };
+import { useEffect, useState } from 'react';
 
-export function parseHash(): View {
-  const h = location.hash.replace(/^#\/?/, '');
-  if (h === 'new') return { name: 'new' };
-  const imp = /^import\/(.+)$/.exec(h);
-  if (imp) return { name: 'import', data: imp[1] };
-  const m = /^trip\/(.+)$/.exec(h);
-  if (m) return { name: 'trip', id: m[1] };
-  return { name: 'list' };
+/** Einfaches Hash-Routing: funktioniert auf GitHub Pages ohne Server-Konfiguration. */
+export function go(path: string) {
+  window.location.hash = path;
 }
 
-export function navigate(v: View, replace = false) {
-  const hash =
-    v.name === 'list' ? '#/' : v.name === 'new' ? '#/new' : v.name === 'trip' ? `#/trip/${v.id}` : `#/import/${v.data}`;
-  if (replace) {
-    history.replaceState(null, '', hash);
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-  } else {
-    location.hash = hash;
-  }
+export function useRoute(): string[] {
+  const read = () => window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  const [parts, setParts] = useState(read);
+  useEffect(() => {
+    const on = () => {
+      setParts(read());
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  return parts;
 }
