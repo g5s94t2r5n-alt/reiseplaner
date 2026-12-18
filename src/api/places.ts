@@ -1,5 +1,6 @@
 import { haversineKm } from '../lib/geo';
 import type { FoodStyleId, GeoPoint, PriceLevel, SleepStyle } from '../types';
+import { cached, createLimiter, DAY, fetchJson } from './http';
 import { overpass, type OsmElement } from './overpass';
 
 export interface Eatery extends GeoPoint {
@@ -118,7 +119,20 @@ const SIGHT_KIND: Record<string, string> = {
  * Restaurants, Cafés, Camping- und Stellplätze sowie Sehenswürdigkeiten rund um einen Ort,
  * aus OpenStreetMap (kostenlos, ohne Schlüssel). Bewertungen gibt es dort nicht.
  */
-export async function nearbyPlaces(center: GeoPoint, opts: { eatKm?: number; sleepKm?: number } = {}): Promise<NearbyPlaces> {
+export async function nearbyPlaces(
+  center: GeoPoint,
+  opts: { eatKm?: number; sleepKm?: number; force?: boolean } = {},
+): Promise<NearbyPlaces & { fallback?: boolean }> {
+  try {
+    return await overpassNearby(center, opts);
+  } catch {
+    const fb = await photonNearby(center);
+    if (!fb.eat.length && !fb.sleep.length) throw new Error('OpenStreetMap-Server sind gerade ausgelastet');
+    return { ...fb, fallback: true };
+  }
+}
+
+async function overpassNearby(center: GeoPoint, opts: { eatKm?: number; sleepKm?: number; force?: boolean }): Promise<NearbyPlaces> {
   const eatM = Math.round((opts.eatKm ?? 6) * 1000);
   const sleepM = Math.round((opts.sleepKm ?? 15) * 1000);
   const at = `${center.lat.toFixed(4)},${center.lon.toFixed(4)}`;
@@ -131,7 +145,7 @@ export async function nearbyPlaces(center: GeoPoint, opts: { eatKm?: number; sle
   nwr(around:${sleepM},${at})[waterway=waterfall][name];
 );
 out center tags qt;`;
-  const data = await overpass<{ elements: OsmElement[] }>(ql, `near:${at}:${eatM}:${sleepM}`, { timeoutMs: 25000 });
+  const data = await overpass<{ elements: OsmElement[] }>(ql, `near:${at}:${eatM}:${sleepM}`, { timeoutMs: 25000, force: opts.force });
 
   const eat: Eatery[] = [];
   const sleep: Campsite[] = [];
@@ -199,4 +213,58 @@ export function rankCampsites(list: Campsite[], sleep: SleepStyle, lengthM: numb
       if (sleep !== 'mixed' && k) return k;
       return b.features.length * 0.5 - b.distanceKm * 0.2 - (a.features.length * 0.5 - a.distanceKm * 0.2);
     });
+}
+
+/* ---------- Ersatz, wenn Overpass ausgelastet ist: Photon-Suche nach Kategorie ---------- */
+
+interface PhotonFeature {
+  geometry: { coordinates: [number, number] };
+  properties: { name?: string; osm_key?: string; osm_value?: string; osm_type: string; osm_id: number };
+}
+
+const photonLimit = createLimiter(300, 2);
+const OSM_TYPE: Record<string, string> = { N: 'node', W: 'way', R: 'relation' };
+
+/** Photon findet nur Namen, die zum Suchwort passen; daher mehrere typische Wörter. */
+const PHOTON_QUERIES: [string, string][] = [
+  ['restaurant', 'amenity:restaurant'],
+  ['spiseri', 'amenity:restaurant'],
+  ['kafe', 'amenity:cafe'],
+  ['cafe', 'amenity:cafe'],
+  ['bakeri', 'shop:bakery'],
+  ['grill', 'amenity:fast_food'],
+  ['camping', 'tourism:camp_site'],
+  ['camping', 'tourism:caravan_site'],
+  ['bobil', 'tourism:caravan_site'],
+];
+
+async function photonNearby(center: GeoPoint): Promise<NearbyPlaces> {
+  const bbox = [center.lon - 0.25, center.lat - 0.12, center.lon + 0.25, center.lat + 0.12].map((x) => x.toFixed(3)).join(',');
+  const results = await Promise.all(
+    PHOTON_QUERIES.map(([q, tag]) => {
+      const url = `https://photon.komoot.io/api/?q=${q}&osm_tag=${tag}&bbox=${bbox}&limit=15`;
+      return cached(`photon-near:${url}`, 7 * DAY, () => photonLimit(() => fetchJson<{ features: PhotonFeature[] }>(url))).catch(() => ({
+        features: [] as PhotonFeature[],
+      }));
+    }),
+  );
+  const seen = new Set<string>();
+  const eat: Eatery[] = [];
+  const sleep: Campsite[] = [];
+  for (const f of results.flatMap((r) => r.features)) {
+    const p = f.properties;
+    const id = `${p.osm_type}${p.osm_id}`;
+    if (!p.name || seen.has(id)) continue;
+    seen.add(id);
+    const pt = { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
+    const distanceKm = haversineKm(center, pt);
+    const osm = `https://www.openstreetmap.org/${OSM_TYPE[p.osm_type] ?? 'node'}/${p.osm_id}`;
+    const tags: Record<string, string> = { [p.osm_key ?? '']: p.osm_value ?? '' };
+    if (p.osm_key === 'tourism') {
+      if (distanceKm <= 15) sleep.push({ id, name: p.name, ...pt, distanceKm, kind: campsiteKind(tags), features: [], osmUrl: osm });
+    } else if (distanceKm <= 8) {
+      eat.push({ id, name: p.name, ...pt, distanceKm, osmUrl: osm, ...classifyEatery(tags) });
+    }
+  }
+  return { eat, sleep, sights: [] };
 }

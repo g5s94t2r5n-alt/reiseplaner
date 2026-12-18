@@ -243,10 +243,19 @@ function StopCard({
 }
 
 function Nearby({ trip, stop }: { trip: Trip; stop: PlannedStop }) {
-  const q = useNearby(stop.dest);
+  const [attempt, setAttempt] = useState(0);
+  const q = useNearby(stop.dest, attempt);
   const p = trip.settings.prefs;
   if (q.loading) return <p className="muted small">Lade Restaurants und Stellplätze aus OpenStreetMap …</p>;
-  if (q.error) return <p className="muted small">Gerade nicht erreichbar ({q.error}). Später noch einmal öffnen.</p>;
+  if (q.error)
+    return (
+      <p className="muted small">
+        Gerade nicht erreichbar ({q.error}).{' '}
+        <button type="button" className="link" onClick={() => setAttempt(attempt + 1)}>
+          Nochmal versuchen
+        </button>
+      </p>
+    );
   if (!q.data) return null;
   const eat = rankEateries(q.data.eat, p.food, p.priceLevel).slice(0, 6);
   const sleep = rankCampsites(q.data.sleep, p.sleep, trip.settings.camper.lengthM).slice(0, 5);
@@ -273,6 +282,14 @@ function Nearby({ trip, stop }: { trip: Trip; stop: PlannedStop }) {
             ))}
           </ul>
         </>
+      )}
+      {q.data.fallback && (
+        <p className="muted small">
+          Die ausführlichen OpenStreetMap-Daten sind gerade überlastet, das ist eine kürzere Liste.{' '}
+          <button type="button" className="link" onClick={() => setAttempt(attempt + 1)}>
+            Ausführlich laden
+          </button>
+        </p>
       )}
       <p className="muted small">Daten: © OpenStreetMap-Mitwirkende. Ohne Bewertungen, Öffnungszeiten bitte prüfen.</p>
     </div>

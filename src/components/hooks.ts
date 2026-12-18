@@ -28,8 +28,8 @@ function useAsync<T>(key: string | null, load: () => Promise<T>): Async<T> {
 
 const k = (p: GeoPoint) => `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`;
 
-export function useNearby(p: GeoPoint | null): Async<NearbyPlaces> {
-  return useAsync(p ? k(p) : null, () => nearbyPlaces(p!));
+export function useNearby(p: GeoPoint | null, attempt = 0): Async<NearbyPlaces & { fallback?: boolean }> {
+  return useAsync(p ? `${k(p)}#${attempt}` : null, () => nearbyPlaces(p!, { force: attempt > 0 }));
 }
 
 /** Alle Etappen nacheinander routen (der OSRM-Server ist gedrosselt). */
