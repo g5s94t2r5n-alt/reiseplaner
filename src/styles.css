@@ -824,3 +824,18 @@ a {
 .day-stay .day-title {
   color: var(--moss);
 }
+
+.map {
+  height: 320px;
+  border-radius: var(--radius);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  margin-bottom: 1rem;
+  z-index: 0;
+  position: relative;
+}
+@media (min-width: 700px) {
+  .map {
+    height: 420px;
+  }
+}

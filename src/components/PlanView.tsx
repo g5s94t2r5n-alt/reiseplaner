@@ -5,8 +5,10 @@ import { formatDay } from '../lib/dates';
 import { planTrip, type Leg, type Plan, type PlannedStop } from '../planner/plan';
 import { feedbackTags, type Scored } from '../planner/score';
 import { useTrips } from '../store';
-import type { Trip } from '../types';
-import { useLeg, useNearby } from './hooks';
+import type { Place, Trip } from '../types';
+import { useLegs, useNearby } from './hooks';
+import type { RoutedLeg } from '../api/osrm';
+import { MapView } from './MapView';
 
 const fmtH = (h: number) => {
   const hh = Math.floor(h);
@@ -39,6 +41,15 @@ export function PlanView({ trip }: { trip: Trip }) {
     saveTrip({ ...trip, pinned: pinned.includes(id) ? pinned.filter((p) => p !== id) : [...pinned, id] });
   };
   const disliked = trip.feedback.filter((f) => !f.liked);
+  const pairs = useMemo(() => plan.legs.map((l) => [l.from, l.to] as [Place, Place]), [plan]);
+  const routed = useLegs(pairs);
+  const realH = plan.legs.reduce((h, l, i) => h + (routed[i]?.hours ?? l.hours), 0);
+  const realKm = plan.legs.reduce((k, l, i) => k + (routed[i]?.km ?? l.km), 0);
+  const ferries = routed.reduce((n, r) => n + (r?.ferries.length ?? 0), 0);
+  const select = (id: string) => {
+    setTab('route');
+    setTimeout(() => document.getElementById(`stop-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  };
 
   return (
     <div className="plan">
@@ -48,14 +59,15 @@ export function PlanView({ trip }: { trip: Trip }) {
           <span>Ziele</span>
         </div>
         <div>
-          <strong>{fmtKm(plan.totalKm)}</strong>
-          <span>ca. Strecke</span>
+          <strong>{fmtKm(realKm)}</strong>
+          <span>Strecke</span>
         </div>
         <div>
-          <strong>{Math.round(plan.totalDriveHours)} Std.</strong>
-          <span>ca. Fahrzeit</span>
+          <strong>{Math.round(realH)} Std.</strong>
+          <span>Fahrzeit{ferries ? ` · ${ferries} Fähren` : ''}</span>
         </div>
       </div>
+      <MapView plan={plan} routed={routed} onSelect={select} />
       {plan.warnings.map((w) => (
         <div key={w} className="note note-warn">
           <span className="note-icon" aria-hidden>
@@ -78,7 +90,7 @@ export function PlanView({ trip }: { trip: Trip }) {
         <ol className="route">
           {plan.legs.map((leg, i) => (
             <li key={`${leg.from.name}-${leg.to.name}-${i}`}>
-              <LegRow leg={leg} maxH={trip.settings.prefs.maxDriveHours} />
+              <LegRow leg={leg} routed={routed[i]} maxH={trip.settings.prefs.maxDriveHours} />
               {plan.stops[i] && (
                 <StopCard
                   stop={plan.stops[i]}
@@ -133,9 +145,7 @@ export function PlanView({ trip }: { trip: Trip }) {
   );
 }
 
-function LegRow({ leg, maxH }: { leg: Leg; maxH: number }) {
-  const routed = useLeg(leg.from, leg.to);
-  const r = routed.data;
+function LegRow({ leg, routed: r, maxH }: { leg: Leg; routed: RoutedLeg | null | undefined; maxH: number }) {
   const hours = r?.hours ?? leg.hours;
   const km = r?.km ?? leg.km;
   if (hours < 0.05) return null;
@@ -146,7 +156,7 @@ function LegRow({ leg, maxH }: { leg: Leg; maxH: number }) {
       <div>
         <div className="leg-main">
           🚐 {fmtH(hours)} · {fmtKm(km)}
-          {!r && !routed.error && <span className="muted"> (geschätzt)</span>}
+          {!r && <span className="muted"> (geschätzt)</span>}
           {leg.transitNights > 0 && (
             <span className="badge">
               {leg.transitNights} {leg.transitNights === 1 ? 'Nacht' : 'Nächte'} unterwegs
@@ -186,7 +196,7 @@ function StopCard({
   const d = stop.dest;
   const pinned = trip.pinned?.includes(d.id);
   return (
-    <article className="stop">
+    <article className="stop" id={`stop-${d.id}`}>
       <header>
         <span className="route-dot" aria-hidden />
         <div className="stop-title">

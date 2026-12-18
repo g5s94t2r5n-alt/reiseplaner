@@ -28,11 +28,38 @@ function useAsync<T>(key: string | null, load: () => Promise<T>): Async<T> {
 
 const k = (p: GeoPoint) => `${p.lat.toFixed(4)},${p.lon.toFixed(4)}`;
 
-export function useLeg(a: GeoPoint, b: GeoPoint): Async<RoutedLeg> {
-  const same = Math.abs(a.lat - b.lat) + Math.abs(a.lon - b.lon) < 0.01;
-  return useAsync(same ? null : `${k(a)}>${k(b)}`, () => routeLeg(a, b));
-}
-
 export function useNearby(p: GeoPoint | null): Async<NearbyPlaces> {
   return useAsync(p ? k(p) : null, () => nearbyPlaces(p!));
+}
+
+/** Alle Etappen nacheinander routen (der OSRM-Server ist gedrosselt). */
+export function useLegs(pairs: [GeoPoint, GeoPoint][]): (RoutedLeg | null)[] {
+  const key = pairs.map(([a, b]) => `${k(a)}>${k(b)}`).join('|');
+  const [out, setOut] = useState<(RoutedLeg | null)[]>([]);
+  useEffect(() => {
+    let alive = true;
+    setOut(pairs.map(() => null));
+    (async () => {
+      for (let i = 0; i < pairs.length; i++) {
+        const [a, b] = pairs[i];
+        if (Math.abs(a.lat - b.lat) + Math.abs(a.lon - b.lon) < 0.01) continue;
+        try {
+          const r = await routeLeg(a, b);
+          if (!alive) return;
+          setOut((prev) => {
+            const next = prev.slice();
+            next[i] = r;
+            return next;
+          });
+        } catch {
+          // Schätzung bleibt stehen
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  return out;
 }
