@@ -573,3 +573,254 @@ p {
 .segmented.liking button.on:first-child {
   background: #9b4a3c;
 }
+
+/* Plan */
+.muted {
+  color: var(--muted);
+}
+.small {
+  font-size: 0.85rem;
+}
+.link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--fjord);
+  text-decoration: underline;
+}
+.btn.small {
+  padding: 0.4rem 0.75rem;
+  font-size: 0.85rem;
+}
+.btn.on {
+  background: var(--tip-bg);
+  border-color: var(--moss);
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+.stats div {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.7rem;
+  display: grid;
+  text-align: center;
+}
+.stats strong {
+  font-size: 1.25rem;
+  color: var(--fjord);
+}
+.stats span {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.plan > .note {
+  margin-bottom: 0.6rem;
+}
+.plan > .note p {
+  margin: 0;
+}
+.tabs {
+  display: flex;
+  width: 100%;
+  margin: 0.4rem 0 1rem;
+}
+.tabs button {
+  flex: 1;
+}
+.route,
+.days {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.route > li {
+  position: relative;
+}
+.leg {
+  display: flex;
+  gap: 0.9rem;
+  padding: 0.5rem 0 0.5rem 0;
+  font-size: 0.9rem;
+}
+.leg-line {
+  width: 3px;
+  margin-left: 0.55rem;
+  background: repeating-linear-gradient(var(--fjord) 0 6px, transparent 6px 11px);
+  border-radius: 2px;
+  flex: none;
+}
+.leg-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+}
+.ferry,
+.passby {
+  color: var(--muted);
+  margin-top: 0.2rem;
+}
+.badge {
+  font-size: 0.75rem;
+  background: var(--info-bg);
+  border-radius: 999px;
+  padding: 0.1rem 0.5rem;
+}
+.badge.warn {
+  background: var(--warn-bg);
+}
+.route-dot {
+  display: inline-block;
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 50%;
+  background: var(--sun);
+  border: 3px solid var(--surface);
+  box-shadow: 0 0 0 2px var(--sun);
+  flex: none;
+}
+.route-end {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  padding: 0.6rem 0;
+}
+.stop {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem 1.1rem;
+  box-shadow: var(--shadow);
+}
+.stop header {
+  display: flex;
+  gap: 0.7rem;
+  align-items: center;
+}
+.stop h3 {
+  margin: 0;
+  font-size: 1.15rem;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+.stop-title {
+  display: grid;
+}
+.stop-title .muted {
+  font-size: 0.85rem;
+}
+.stop p {
+  margin: 0.6rem 0;
+}
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+.tag {
+  font-size: 0.8rem;
+  background: var(--tip-bg);
+  border-radius: 999px;
+  padding: 0.15rem 0.6rem;
+}
+.todo {
+  margin: 0.7rem 0;
+  padding-left: 1.2rem;
+  font-size: 0.92rem;
+}
+.todo li {
+  margin: 0.2rem 0;
+}
+.camper-note {
+  font-size: 0.88rem;
+  background: var(--warn-bg);
+  border-radius: 10px;
+  padding: 0.5rem 0.7rem;
+}
+.stop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.stop-actions .grow {
+  margin-left: auto;
+}
+.nearby {
+  border-top: 1px solid var(--line);
+  margin-top: 0.8rem;
+  padding-top: 0.4rem;
+}
+.nearby h4 {
+  margin: 0.8rem 0 0.3rem;
+}
+.nearby ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.nearby li {
+  padding: 0.35rem 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: 0.92rem;
+}
+.links {
+  display: flex;
+  gap: 0.8rem;
+  font-size: 0.82rem;
+}
+a {
+  color: var(--fjord);
+}
+.alternatives ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.5rem;
+}
+.alternatives li {
+  display: flex;
+  gap: 0.8rem;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 0.7rem 0.9rem;
+}
+.alternatives li div {
+  display: grid;
+}
+.alternatives li span {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.alternatives .btn {
+  flex: none;
+}
+.alternatives {
+  margin-top: 2rem;
+}
+.day {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  gap: 0.8rem;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.day-date {
+  display: grid;
+}
+.day-date span {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.day-stay .day-title {
+  color: var(--moss);
+}

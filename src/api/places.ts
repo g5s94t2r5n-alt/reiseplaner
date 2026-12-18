@@ -1,0 +1,202 @@
+import { haversineKm } from '../lib/geo';
+import type { FoodStyleId, GeoPoint, PriceLevel, SleepStyle } from '../types';
+import { overpass, type OsmElement } from './overpass';
+
+export interface Eatery extends GeoPoint {
+  id: string;
+  name: string;
+  kind: 'restaurant' | 'cafe' | 'fast_food' | 'bakery';
+  cuisine: string[];
+  styles: FoodStyleId[];
+  price: PriceLevel;
+  distanceKm: number;
+  website?: string;
+  phone?: string;
+  openingHours?: string;
+  vegetarian?: boolean;
+  outdoor?: boolean;
+  osmUrl: string;
+}
+
+export interface Campsite extends GeoPoint {
+  id: string;
+  name: string;
+  kind: 'campsite' | 'motorhome' | 'free';
+  distanceKm: number;
+  features: string[];
+  website?: string;
+  phone?: string;
+  openingHours?: string;
+  maxLengthM?: number;
+  osmUrl: string;
+}
+
+export interface Sight extends GeoPoint {
+  id: string;
+  name: string;
+  kind: string;
+  distanceKm: number;
+  website?: string;
+  wikipedia?: string;
+  osmUrl: string;
+}
+
+export interface NearbyPlaces {
+  eat: Eatery[];
+  sleep: Campsite[];
+  sights: Sight[];
+}
+
+const pos = (e: OsmElement): GeoPoint | null => {
+  const lat = e.lat ?? e.center?.lat;
+  const lon = e.lon ?? e.center?.lon;
+  return lat != null && lon != null ? { lat, lon } : null;
+};
+
+const osmUrl = (e: OsmElement) => `https://www.openstreetmap.org/${e.type}/${e.id}`;
+
+function split(v?: string): string[] {
+  return v ? v.split(/[;,]/).map((x) => x.trim().toLowerCase()).filter(Boolean) : [];
+}
+
+const SEAFOOD = /seafood|fish|sushi|fish_and_chips/;
+const TRADITIONAL = /regional|norwegian|nordic|scandinavian|local|traditional/;
+const FINE = /fine_dining|gourmet/;
+
+/** Ordnet einen OSM-Eintrag den Essensvorlieben der App zu. */
+export function classifyEatery(tags: Record<string, string>): Pick<Eatery, 'kind' | 'cuisine' | 'styles' | 'price' | 'vegetarian'> {
+  const cuisine = split(tags.cuisine);
+  const c = cuisine.join(' ');
+  const kind: Eatery['kind'] =
+    tags.shop === 'bakery' ? 'bakery' : tags.amenity === 'cafe' ? 'cafe' : tags.amenity === 'fast_food' ? 'fast_food' : 'restaurant';
+  const styles = new Set<FoodStyleId>();
+  if (SEAFOOD.test(c)) styles.add('seafood');
+  if (TRADITIONAL.test(c)) styles.add('traditional');
+  if (kind === 'cafe' || kind === 'bakery' || /coffee|cake|bakery|waffle/.test(c)) styles.add('cafes');
+  if (kind === 'fast_food' || /burger|hot_dog|kebab|pizza/.test(c)) styles.add('streetFood');
+  const vegetarian = /^(yes|only)$/.test(tags['diet:vegetarian'] ?? '') || /^(yes|only)$/.test(tags['diet:vegan'] ?? '') || /vegetarian|vegan/.test(c);
+  if (vegetarian) styles.add('vegetarian');
+  if (FINE.test(c) || tags.stars || tags['michelin'] ) styles.add('fineDining');
+  const price: PriceLevel = styles.has('fineDining') ? 3 : kind === 'restaurant' ? 2 : 1;
+  return { kind, cuisine, styles: [...styles], price, vegetarian };
+}
+
+const FEATURES: [string, (v: string) => boolean, string][] = [
+  ['power_supply', (v) => v !== 'no', 'Strom'],
+  ['shower', (v) => v !== 'no', 'Duschen'],
+  ['toilets', (v) => v !== 'no', 'WC'],
+  ['sanitary_dump_station', (v) => v !== 'no', 'Entsorgung'],
+  ['drinking_water', (v) => v !== 'no', 'Wasser'],
+  ['internet_access', (v) => v !== 'no', 'WLAN'],
+  ['washing_machine', (v) => v === 'yes', 'Waschmaschine'],
+  ['dog', (v) => v === 'yes', 'Hunde erlaubt'],
+];
+
+export function campsiteFeatures(tags: Record<string, string>): string[] {
+  const out = FEATURES.filter(([k, ok]) => tags[k] && ok(tags[k])).map(([, , label]) => label);
+  if (tags.fee === 'no') out.unshift('Kostenlos');
+  return out;
+}
+
+function campsiteKind(tags: Record<string, string>): Campsite['kind'] {
+  if (tags.fee === 'no') return 'free';
+  if (tags.tourism === 'caravan_site') return 'motorhome';
+  return 'campsite';
+}
+
+const SIGHT_KIND: Record<string, string> = {
+  viewpoint: 'Aussichtspunkt',
+  attraction: 'Sehenswürdigkeit',
+  museum: 'Museum',
+  waterfall: 'Wasserfall',
+  glacier: 'Gletscher',
+  peak: 'Gipfel',
+  church: 'Kirche',
+};
+
+/**
+ * Restaurants, Cafés, Camping- und Stellplätze sowie Sehenswürdigkeiten rund um einen Ort,
+ * aus OpenStreetMap (kostenlos, ohne Schlüssel). Bewertungen gibt es dort nicht.
+ */
+export async function nearbyPlaces(center: GeoPoint, opts: { eatKm?: number; sleepKm?: number } = {}): Promise<NearbyPlaces> {
+  const eatM = Math.round((opts.eatKm ?? 6) * 1000);
+  const sleepM = Math.round((opts.sleepKm ?? 15) * 1000);
+  const at = `${center.lat.toFixed(4)},${center.lon.toFixed(4)}`;
+  const ql = `[out:json][timeout:25];
+(
+  nwr(around:${eatM},${at})[amenity~"^(restaurant|cafe|fast_food)$"][name];
+  nwr(around:${eatM},${at})[shop=bakery][name];
+  nwr(around:${sleepM},${at})[tourism~"^(camp_site|caravan_site)$"][caravans!=no][motorhome!=no];
+  nwr(around:${sleepM},${at})[tourism~"^(viewpoint|attraction|museum)$"][name][~"^(wikidata|wikipedia)$"~"."];
+  nwr(around:${sleepM},${at})[waterway=waterfall][name];
+);
+out center tags qt;`;
+  const data = await overpass<{ elements: OsmElement[] }>(ql, `near:${at}:${eatM}:${sleepM}`, { timeoutMs: 25000 });
+
+  const eat: Eatery[] = [];
+  const sleep: Campsite[] = [];
+  const sights: Sight[] = [];
+  for (const e of data.elements) {
+    const p = pos(e);
+    const t = e.tags ?? {};
+    if (!p) continue;
+    const base = {
+      id: `${e.type}${e.id}`,
+      lat: p.lat,
+      lon: p.lon,
+      distanceKm: haversineKm(center, p),
+      website: t.website ?? t['contact:website'],
+      phone: t.phone ?? t['contact:phone'],
+      osmUrl: osmUrl(e),
+    };
+    if (t.amenity === 'restaurant' || t.amenity === 'cafe' || t.amenity === 'fast_food' || t.shop === 'bakery') {
+      eat.push({ ...base, name: t.name, openingHours: t.opening_hours, outdoor: t.outdoor_seating === 'yes', ...classifyEatery(t) });
+    } else if (t.tourism === 'camp_site' || t.tourism === 'caravan_site') {
+      const len = parseFloat(t.maxlength ?? '');
+      sleep.push({
+        ...base,
+        name: t.name ?? (t.tourism === 'caravan_site' ? 'Wohnmobil-Stellplatz' : 'Campingplatz'),
+        kind: campsiteKind(t),
+        features: campsiteFeatures(t),
+        openingHours: t.opening_hours,
+        maxLengthM: Number.isFinite(len) ? len : undefined,
+      });
+    } else {
+      const kind = t.waterway === 'waterfall' ? 'waterfall' : t.tourism;
+      sights.push({ ...base, name: t.name, kind: SIGHT_KIND[kind] ?? 'Sehenswürdigkeit', wikipedia: t.wikipedia });
+    }
+  }
+  return { eat, sleep, sights };
+}
+
+/** Sortiert Lokale nach Vorlieben, Preisniveau, Datenqualität und Entfernung. */
+export function rankEateries(list: Eatery[], styles: FoodStyleId[], price: PriceLevel): Eatery[] {
+  const score = (e: Eatery) => {
+    let s = 0;
+    s += e.styles.filter((x) => styles.includes(x)).length * 3;
+    s -= Math.max(0, e.price - price) * 2;
+    if (e.website) s += 1;
+    if (e.openingHours) s += 0.5;
+    if (e.cuisine.length) s += 0.5;
+    s -= e.distanceKm * 0.3;
+    return s;
+  };
+  return list.slice().sort((a, b) => score(b) - score(a));
+}
+
+/** Sortiert Übernachtungsplätze passend zur Vorliebe und filtert zu kurze Plätze aus. */
+export function rankCampsites(list: Campsite[], sleep: SleepStyle, lengthM: number): Campsite[] {
+  const order: Record<SleepStyle, Campsite['kind'][]> = {
+    campsite: ['campsite', 'motorhome', 'free'],
+    mixed: ['campsite', 'motorhome', 'free'],
+    wild: ['free', 'motorhome', 'campsite'],
+  };
+  const rank = order[sleep];
+  return list
+    .filter((c) => !c.maxLengthM || c.maxLengthM >= lengthM)
+    .sort((a, b) => {
+      const k = rank.indexOf(a.kind) - rank.indexOf(b.kind);
+      if (sleep !== 'mixed' && k) return k;
+      return b.features.length * 0.5 - b.distanceKm * 0.2 - (a.features.length * 0.5 - a.distanceKm * 0.2);
+    });
+}

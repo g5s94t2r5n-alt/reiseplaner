@@ -1,0 +1,278 @@
+import type { Destination } from '../data/destinations';
+import { addDays, tripMonths } from '../lib/dates';
+import { estimateHours, estimateKm } from '../lib/geo';
+import type { Feedback, GeoPoint, Pace, Place, TripSettings } from '../types';
+import { rankDestinations, type Scored } from './score';
+
+export interface PlannedStop {
+  dest: Destination;
+  scored: Scored;
+  nights: number;
+  /** Tag (1-basiert), an dem man ankommt */
+  arriveDay: number;
+  /** vom Nutzer festgelegt */
+  pinned?: boolean;
+}
+
+export interface Leg {
+  from: Place;
+  to: Place;
+  hours: number;
+  km: number;
+  /** Übernachtungen unterwegs, weil die Strecke länger als die Tagesfahrzeit ist */
+  transitNights: number;
+  /** Kurze Halte ohne Übernachtung auf dieser Etappe */
+  passBy: Destination[];
+}
+
+export type DayKind = 'drive' | 'stay' | 'arrive' | 'depart';
+
+export interface DayPlan {
+  day: number;
+  date: string;
+  kind: DayKind;
+  /** Wo man abends ist */
+  sleepAt: string | null;
+  title: string;
+  driveHours?: number;
+  stopId?: string;
+  legIndex?: number;
+  passBy?: Destination[];
+}
+
+export interface Plan {
+  stops: PlannedStop[];
+  legs: Leg[];
+  days: DayPlan[];
+  totalDriveHours: number;
+  totalKm: number;
+  /** Nächte, die nicht sinnvoll verplant werden konnten (negativ = zu wenig Zeit) */
+  slackNights: number;
+  warnings: string[];
+  /** gute Orte, die nicht mehr reingepasst haben */
+  alternatives: Scored[];
+}
+
+export interface PlanOptions {
+  feedback?: Feedback[];
+  /** Orte, die auf jeden Fall rein sollen */
+  pinned?: string[];
+  /** Fahrzeitfunktion (Stunden), Standard: Schätzung über Luftlinie */
+  hours?: (a: GeoPoint, b: GeoPoint) => number;
+}
+
+const PACE_FACTOR: Record<Pace, number> = { relaxed: 1.4, normal: 1, fast: 0.7 };
+
+export function nightsFor(d: Destination, pace: Pace): number {
+  if (d.nights === 0) return 0;
+  return Math.max(1, Math.round(d.nights * PACE_FACTOR[pace]));
+}
+
+/** Nächte unterwegs für eine Strecke von h Stunden bei höchstens maxH pro Tag */
+export function transitNightsFor(h: number, maxH: number): number {
+  return Math.max(0, Math.ceil(h / maxH - 0.15) - 1);
+}
+
+/** Fahrzeit und Nächte unterwegs. Punkte mit nights === 0 sind kurze Halte ohne Übernachtung. */
+function routeCost(points: (GeoPoint & { nights?: number })[], hours: (a: GeoPoint, b: GeoPoint) => number, maxH: number) {
+  let h = 0;
+  let transit = 0;
+  let leg = 0;
+  for (let i = 0; i < points.length - 1; i++) {
+    leg += hours(points[i], points[i + 1]);
+    const next = points[i + 1];
+    if (next.nights === 0 && i + 1 < points.length - 1) continue;
+    h += leg;
+    transit += transitNightsFor(leg, maxH);
+    leg = 0;
+  }
+  return { h, transit };
+}
+
+/** Verbessert die Reihenfolge (2-opt), Start und Ende bleiben fest. */
+function improveOrder<T extends GeoPoint & { nights: number }>(
+  start: GeoPoint,
+  mid: T[],
+  end: GeoPoint,
+  hours: (a: GeoPoint, b: GeoPoint) => number,
+  maxH: number,
+): T[] {
+  let best = mid.slice();
+  const cost = (arr: T[]) => {
+    const c = routeCost([start, ...arr, end], hours, maxH);
+    return c.h + c.transit * maxH * 2;
+  };
+  let bestCost = cost(best);
+  let improved = true;
+  while (improved) {
+    improved = false;
+    for (let i = 0; i < best.length - 1; i++) {
+      for (let j = i + 1; j < best.length; j++) {
+        const cand = [...best.slice(0, i), ...best.slice(i, j + 1).reverse(), ...best.slice(j + 1)];
+        const c = cost(cand);
+        if (c < bestCost - 1e-6) {
+          best = cand;
+          bestCost = c;
+          improved = true;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+export function planTrip(s: TripSettings, opts: PlanOptions = {}): Plan {
+  const hours = opts.hours ?? estimateHours;
+  const months = tripMonths(s.startDate, s.days);
+  const maxH = s.prefs.maxDriveHours;
+  const budget = Math.max(0, s.days - 1);
+  const start: Place = s.start;
+  const end: Place = s.end ?? s.start;
+  const pinned = new Set(opts.pinned ?? []);
+
+  const ranked = rankDestinations(s, months, opts.feedback);
+  const best = ranked[0]?.score ?? 0;
+  const threshold = Math.max(0.5, best * 0.35);
+  const pool = ranked.filter((r) => pinned.has(r.dest.id) || r.score >= threshold);
+
+  type Item = { lat: number; lon: number; sc: Scored; nights: number };
+  let chosen: Item[] = [];
+  const nightsOf = (arr: Item[]) => arr.reduce((n, x) => n + x.nights, 0);
+  const total = (arr: Item[]) => nightsOf(arr) + routeCost([start, ...arr, end], hours, maxH).transit;
+
+  const insertBest = (arr: Item[], it: Item) => {
+    let bestArr: Item[] | null = null;
+    let bestH = Infinity;
+    for (let i = 0; i <= arr.length; i++) {
+      const cand = [...arr.slice(0, i), it, ...arr.slice(i)];
+      const c = routeCost([start, ...cand, end], hours, maxH);
+      const v = c.h + c.transit * maxH;
+      if (v < bestH) {
+        bestH = v;
+        bestArr = cand;
+      }
+    }
+    return bestArr!;
+  };
+
+  const toItem = (sc: Scored): Item => ({ lat: sc.dest.lat, lon: sc.dest.lon, sc, nights: nightsFor(sc.dest, s.prefs.pace) });
+
+  // 1. Festgelegte Orte zuerst
+  for (const sc of pool.filter((r) => pinned.has(r.dest.id))) chosen = insertBest(chosen, toItem(sc));
+
+  // 2. Gierig einfügen: bester Wert pro verbrauchter Nacht. Ruhetage werden vorher freigehalten.
+  const restWanted = s.prefs.restDayEvery > 0 ? Math.floor(s.days / (s.prefs.restDayEvery + 1)) : 0;
+  const selBudget = Math.max(0, budget - restWanted);
+  let remaining = pool.filter((r) => !pinned.has(r.dest.id));
+  for (;;) {
+    const base = total(chosen);
+    const baseH = routeCost([start, ...chosen, end], hours, maxH).h;
+    let pick: { arr: Item[]; idx: number; value: number } | null = null;
+    remaining.forEach((sc, idx) => {
+      const arr = insertBest(chosen, toItem(sc));
+      const t = total(arr);
+      if (t > selBudget && !(chosen.length === 0 && t <= budget)) return;
+      const extraNights = t - base;
+      const extraH = routeCost([start, ...arr, end], hours, maxH).h - baseH;
+      const value = sc.score ** 2 / (extraNights + extraH / maxH + 0.4);
+      if (!pick || value > pick.value) pick = { arr, idx, value };
+    });
+    if (!pick) break;
+    const p = pick as { arr: Item[]; idx: number; value: number };
+    const better = improveOrder(start, p.arr, end, hours, maxH);
+    chosen = total(better) <= budget ? better : p.arr;
+    remaining = remaining.filter((_, i) => i !== p.idx);
+  }
+
+  // 3. Übrige Nächte an die besten Orte (Ruhetage), höchstens +2 je Ort
+  let slack = budget - total(chosen);
+  const byScore = chosen.filter((c) => c.nights > 0).sort((a, b) => b.sc.score - a.sc.score);
+  let guard = 0;
+  while (slack > 0 && byScore.length && guard++ < 100) {
+    const target = byScore.find((c) => c.nights < nightsFor(c.sc.dest, s.prefs.pace) + 2) ?? null;
+    if (!target) break;
+    target.nights++;
+    slack--;
+    byScore.sort((a, b) => b.sc.score / (b.nights + 1) - a.sc.score / (a.nights + 1));
+  }
+
+  // Rest gleichmäßig verteilen, falls die Obergrenze erreicht ist
+  const withNights = chosen.filter((c) => c.nights > 0).sort((a, b) => b.sc.score - a.sc.score);
+  for (let i = 0; slack > 0 && withNights.length; i++, slack--) withNights[i % withNights.length].nights++;
+
+  // 4. Etappen und Tage
+  const points: Place[] = [start, ...chosen.map((c) => ({ name: c.sc.dest.name, lat: c.lat, lon: c.lon })), end];
+  const overnight = chosen.filter((c) => c.nights > 0);
+  const legs: Leg[] = [];
+  const stops: PlannedStop[] = [];
+  let legFrom: Place = start;
+  let passBy: Destination[] = [];
+  let legH = 0;
+  let legKm = 0;
+  let prev: GeoPoint = start;
+  for (let i = 1; i < points.length; i++) {
+    const p = points[i];
+    legH += hours(prev, p);
+    legKm += estimateKm(prev, p);
+    prev = p;
+    const item = chosen[i - 1];
+    if (item && item.nights === 0) {
+      passBy.push(item.sc.dest);
+      continue;
+    }
+    legs.push({ from: legFrom, to: p, hours: legH, km: legKm, transitNights: transitNightsFor(legH, maxH), passBy });
+    legFrom = p;
+    passBy = [];
+    legH = 0;
+    legKm = 0;
+  }
+
+  const days: DayPlan[] = [];
+  let day = 1;
+  const dateOf = (d: number) => addDays(s.startDate, d - 1);
+  legs.forEach((leg, li) => {
+    const isLast = li === legs.length - 1;
+    const driveDays = leg.transitNights + 1;
+    for (let k = 0; k < driveDays; k++) {
+      const lastPart = k === driveDays - 1;
+      days.push({
+        day,
+        date: dateOf(day),
+        kind: li === 0 && k === 0 ? 'arrive' : isLast && lastPart ? 'depart' : 'drive',
+        sleepAt: lastPart ? (isLast ? null : leg.to.name) : 'Unterwegs',
+        title: lastPart ? `${k > 0 ? 'Weiter' : leg.from.name} → ${leg.to.name}` : `${leg.from.name} → Richtung ${leg.to.name}`,
+        driveHours: leg.hours / driveDays,
+        legIndex: li,
+        passBy: lastPart ? leg.passBy : undefined,
+      });
+      day++;
+    }
+    if (!isLast) {
+      const stop = overnight[li];
+      stops.push({ dest: stop.sc.dest, scored: stop.sc, nights: stop.nights, arriveDay: day - 1, pinned: pinned.has(stop.sc.dest.id) });
+      for (let n = 1; n < stop.nights; n++) {
+        days.push({ day, date: dateOf(day), kind: 'stay', sleepAt: stop.sc.dest.name, title: stop.sc.dest.name, stopId: stop.sc.dest.id });
+        day++;
+      }
+    }
+  });
+
+  const warnings: string[] = [];
+  const minNeeded = routeCost([start, end], hours, maxH).transit;
+  if (minNeeded > budget) warnings.push('Für diese Strecke reicht die Zeit kaum. Mehr Tage einplanen, die Fahrzeit pro Tag erhöhen oder ein näheres Ziel wählen.');
+  if (restWanted > 0 && overnight.every((c) => c.nights < 2)) warnings.push('Für Ruhetage ist die Route recht voll. Mit „Gemütlich“ oder weniger Zielen wird es entspannter.');
+  const tooLong = legs.filter((l) => l.hours / (l.transitNights + 1) > maxH + 0.5);
+  if (tooLong.length) warnings.push('Einige Fahrtage sind länger als gewünscht.');
+
+  const chosenIds = new Set(chosen.map((c) => c.sc.dest.id));
+  return {
+    stops,
+    legs,
+    days,
+    totalDriveHours: legs.reduce((h, l) => h + l.hours, 0),
+    totalKm: legs.reduce((k, l) => k + l.km, 0),
+    slackNights: slack,
+    warnings,
+    alternatives: ranked.filter((r) => !chosenIds.has(r.dest.id) && r.score > 0).slice(0, 8),
+  };
+}

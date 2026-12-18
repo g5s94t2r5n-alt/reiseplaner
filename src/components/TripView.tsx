@@ -5,6 +5,7 @@ import { go } from '../nav';
 import { useTrips } from '../store';
 import type { Trip } from '../types';
 import { NoteCard } from './ui';
+import { PlanView } from './PlanView';
 
 const PACE = { relaxed: 'gemütlich', normal: 'normales Tempo', fast: 'viel sehen' };
 const SLEEP = { campsite: 'Campingplätze', mixed: 'Camping und Stellplätze gemischt', wild: 'möglichst frei stehen' };
@@ -43,13 +44,7 @@ export function TripView({ trip }: { trip: Trip }) {
         </div>
       </header>
 
-      <section className="card placeholder">
-        <h2>Vorschläge</h2>
-        <p>
-          Hier erscheinen bald Route, Tagesplan, Orte, Aktivitäten, Restaurants und Stellplätze passend zu euren Angaben.
-          Daran arbeite ich als Nächstes.
-        </p>
-      </section>
+      <PlanView trip={trip} />
 
       {notes.length > 0 && (
         <section>

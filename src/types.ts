@@ -107,4 +107,6 @@ export interface Trip {
   updatedAt: number;
   settings: TripSettings;
   feedback: Feedback[];
+  /** Orte, die auf jeden Fall in die Route sollen */
+  pinned?: string[];
 }

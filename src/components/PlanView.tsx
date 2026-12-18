@@ -1,0 +1,352 @@
+import { useMemo, useState } from 'react';
+import { rankCampsites, rankEateries, type Campsite, type Eatery } from '../api/places';
+import { FOOD_STYLES } from '../data/interests';
+import { formatDay } from '../lib/dates';
+import { planTrip, type Leg, type Plan, type PlannedStop } from '../planner/plan';
+import { feedbackTags, type Scored } from '../planner/score';
+import { useTrips } from '../store';
+import type { Trip } from '../types';
+import { useLeg, useNearby } from './hooks';
+
+const fmtH = (h: number) => {
+  const hh = Math.floor(h);
+  const mm = Math.round((h - hh) * 60 / 5) * 5;
+  if (mm === 60) return `${hh + 1} Std.`;
+  return hh === 0 ? `${mm} Min.` : mm ? `${hh} Std. ${mm} Min.` : `${hh} Std.`;
+};
+const fmtKm = (km: number) => `${Math.round(km / 5) * 5} km`;
+
+export function usePlan(trip: Trip): Plan {
+  return useMemo(
+    () => planTrip(trip.settings, { feedback: trip.feedback, pinned: trip.pinned }),
+    [trip.settings, trip.feedback, trip.pinned],
+  );
+}
+
+export function PlanView({ trip }: { trip: Trip }) {
+  const plan = usePlan(trip);
+  const saveTrip = useTrips((s) => s.saveTrip);
+  const [tab, setTab] = useState<'route' | 'days'>('route');
+
+  const setFeedback = (sc: Scored, liked: boolean | null) => {
+    const rest = trip.feedback.filter((f) => f.id !== sc.dest.id);
+    const feedback = liked === null ? rest : [...rest, { id: sc.dest.id, liked, tags: feedbackTags(sc.dest) }];
+    const pinned = liked === false ? (trip.pinned ?? []).filter((p) => p !== sc.dest.id) : trip.pinned;
+    saveTrip({ ...trip, feedback, pinned });
+  };
+  const togglePin = (id: string) => {
+    const pinned = trip.pinned ?? [];
+    saveTrip({ ...trip, pinned: pinned.includes(id) ? pinned.filter((p) => p !== id) : [...pinned, id] });
+  };
+  const disliked = trip.feedback.filter((f) => !f.liked);
+
+  return (
+    <div className="plan">
+      <div className="stats">
+        <div>
+          <strong>{plan.stops.length}</strong>
+          <span>Ziele</span>
+        </div>
+        <div>
+          <strong>{fmtKm(plan.totalKm)}</strong>
+          <span>ca. Strecke</span>
+        </div>
+        <div>
+          <strong>{Math.round(plan.totalDriveHours)} Std.</strong>
+          <span>ca. Fahrzeit</span>
+        </div>
+      </div>
+      {plan.warnings.map((w) => (
+        <div key={w} className="note note-warn">
+          <span className="note-icon" aria-hidden>
+            ⚠️
+          </span>
+          <p>{w}</p>
+        </div>
+      ))}
+
+      <div className="segmented tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === 'route'} className={tab === 'route' ? 'on' : ''} onClick={() => setTab('route')}>
+          Route & Ziele
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'days'} className={tab === 'days' ? 'on' : ''} onClick={() => setTab('days')}>
+          Tag für Tag
+        </button>
+      </div>
+
+      {tab === 'route' ? (
+        <ol className="route">
+          {plan.legs.map((leg, i) => (
+            <li key={`${leg.from.name}-${leg.to.name}-${i}`}>
+              <LegRow leg={leg} maxH={trip.settings.prefs.maxDriveHours} />
+              {plan.stops[i] && (
+                <StopCard
+                  stop={plan.stops[i]}
+                  trip={trip}
+                  liked={trip.feedback.find((f) => f.id === plan.stops[i].dest.id)?.liked}
+                  onFeedback={(v) => setFeedback(plan.stops[i].scored, v)}
+                  onPin={() => togglePin(plan.stops[i].dest.id)}
+                />
+              )}
+            </li>
+          ))}
+          <li className="route-end">
+            <span className="route-dot" aria-hidden />
+            <strong>{(trip.settings.end ?? trip.settings.start).name}</strong> · Ende der Reise
+          </li>
+        </ol>
+      ) : (
+        <DayList plan={plan} />
+      )}
+
+      {plan.alternatives.length > 0 && (
+        <section className="alternatives">
+          <h2>Passt auch zu euch</h2>
+          <p className="lead">Hat nicht mehr in die Zeit gepasst. Mit „Rein damit“ plane ich den Ort fest ein und schiebe dafür andere raus.</p>
+          <ul>
+            {plan.alternatives.map((a) => (
+              <li key={a.dest.id}>
+                <div>
+                  <strong>{a.dest.name}</strong>
+                  <span>
+                    {a.dest.region} · {a.matches.slice(0, 3).map((m) => m.icon).join(' ')} {a.dest.summary}
+                  </span>
+                </div>
+                <button type="button" className="btn small" onClick={() => togglePin(a.dest.id)}>
+                  Rein damit
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {disliked.length > 0 && (
+        <p className="muted small">
+          Ausgeblendet: {disliked.map((f) => f.id).length} Orte.{' '}
+          <button type="button" className="link" onClick={() => saveTrip({ ...trip, feedback: trip.feedback.filter((f) => f.liked) })}>
+            Wieder zeigen
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function LegRow({ leg, maxH }: { leg: Leg; maxH: number }) {
+  const routed = useLeg(leg.from, leg.to);
+  const r = routed.data;
+  const hours = r?.hours ?? leg.hours;
+  const km = r?.km ?? leg.km;
+  if (hours < 0.05) return null;
+  const long = hours > maxH * (leg.transitNights + 1) + 0.5;
+  return (
+    <div className="leg">
+      <span className="leg-line" aria-hidden />
+      <div>
+        <div className="leg-main">
+          🚐 {fmtH(hours)} · {fmtKm(km)}
+          {!r && !routed.error && <span className="muted"> (geschätzt)</span>}
+          {leg.transitNights > 0 && (
+            <span className="badge">
+              {leg.transitNights} {leg.transitNights === 1 ? 'Nacht' : 'Nächte'} unterwegs
+            </span>
+          )}
+          {long && <span className="badge warn">länger als gewünscht</span>}
+        </div>
+        {r?.ferries.map((f, i) => (
+          <div key={i} className="ferry">
+            ⛴️ Fähre {f.name !== 'Fähre' ? f.name : ''} · ca. {f.minutes} Min.
+          </div>
+        ))}
+        {leg.passBy.length > 0 && (
+          <div className="passby">
+            Unterwegs: {leg.passBy.map((p) => p.name).join(', ')}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StopCard({
+  stop,
+  trip,
+  liked,
+  onFeedback,
+  onPin,
+}: {
+  stop: PlannedStop;
+  trip: Trip;
+  liked?: boolean;
+  onFeedback: (v: boolean | null) => void;
+  onPin: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const d = stop.dest;
+  const pinned = trip.pinned?.includes(d.id);
+  return (
+    <article className="stop">
+      <header>
+        <span className="route-dot" aria-hidden />
+        <div className="stop-title">
+          <h3>{d.name}</h3>
+          <span className="muted">
+            {d.region} · Tag {stop.arriveDay}
+            {stop.nights > 1 ? `–${stop.arriveDay + stop.nights - 1}` : ''} · {stop.nights} {stop.nights === 1 ? 'Nacht' : 'Nächte'}
+          </span>
+        </div>
+      </header>
+      <p>{d.summary}</p>
+      {stop.scored.matches.length > 0 && (
+        <div className="tags">
+          {stop.scored.matches.slice(0, 4).map((m) => (
+            <span key={m.id} className="tag">
+              {m.icon} {m.label}
+            </span>
+          ))}
+        </div>
+      )}
+      <ul className="todo">
+        {d.todo.map((t) => (
+          <li key={t}>{t}</li>
+        ))}
+      </ul>
+      {d.camperNote && <p className="camper-note">🚐 {d.camperNote}</p>}
+      <div className="stop-actions">
+        <button type="button" className={`btn small ${liked ? 'on' : ''}`} aria-pressed={!!liked} onClick={() => onFeedback(liked ? null : true)} title="Gefällt mir: ähnliche Orte bevorzugen">
+          👍
+        </button>
+        <button type="button" className="btn small" onClick={() => onFeedback(false)} title="Gefällt mir nicht: Ort entfernen, Ähnliches seltener">
+          👎
+        </button>
+        <button type="button" className={`btn small ${pinned ? 'on' : ''}`} aria-pressed={!!pinned} onClick={onPin} title="Fest einplanen">
+          📌 {pinned ? 'Fest' : 'Festhalten'}
+        </button>
+        <button type="button" className="btn small grow" onClick={() => setOpen(!open)} aria-expanded={open}>
+          {open ? 'Weniger' : 'Essen & Schlafen'}
+        </button>
+      </div>
+      {open && <Nearby trip={trip} stop={stop} />}
+    </article>
+  );
+}
+
+function Nearby({ trip, stop }: { trip: Trip; stop: PlannedStop }) {
+  const q = useNearby(stop.dest);
+  const p = trip.settings.prefs;
+  if (q.loading) return <p className="muted small">Lade Restaurants und Stellplätze aus OpenStreetMap …</p>;
+  if (q.error) return <p className="muted small">Gerade nicht erreichbar ({q.error}). Später noch einmal öffnen.</p>;
+  if (!q.data) return null;
+  const eat = rankEateries(q.data.eat, p.food, p.priceLevel).slice(0, 6);
+  const sleep = rankCampsites(q.data.sleep, p.sleep, trip.settings.camper.lengthM).slice(0, 5);
+  const sights = q.data.sights.sort((a, b) => a.distanceKm - b.distanceKm).slice(0, 6);
+  return (
+    <div className="nearby">
+      <h4>Essen</h4>
+      {eat.length ? <ul>{eat.map((e) => <EatRow key={e.id} e={e} near={stop.dest.name} />)}</ul> : <p className="muted small">Keine Lokale in der Nähe eingetragen.</p>}
+      <h4>Übernachten</h4>
+      {sleep.length ? <ul>{sleep.map((c) => <SleepRow key={c.id} c={c} />)}</ul> : <p className="muted small">Keine Plätze in der Nähe eingetragen.</p>}
+      {sights.length > 0 && (
+        <>
+          <h4>In der Nähe</h4>
+          <ul>
+            {sights.map((s) => (
+              <li key={s.id}>
+                <a href={s.osmUrl} target="_blank" rel="noreferrer">
+                  {s.name}
+                </a>{' '}
+                <span className="muted">
+                  {s.kind} · {s.distanceKm.toFixed(1).replace('.', ',')} km
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="muted small">Daten: © OpenStreetMap-Mitwirkende. Ohne Bewertungen, Öffnungszeiten bitte prüfen.</p>
+    </div>
+  );
+}
+
+const KIND_LABEL: Record<Eatery['kind'], string> = { restaurant: 'Restaurant', cafe: 'Café', fast_food: 'Imbiss', bakery: 'Bäckerei' };
+
+function EatRow({ e, near }: { e: Eatery; near: string }) {
+  const styles = FOOD_STYLES.filter((f) => e.styles.includes(f.id));
+  const maps = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${e.name} ${near.split(' (')[0].split(' &')[0]} Norwegen`)}`;
+  return (
+    <li>
+      <strong>{e.name}</strong>{' '}
+      <span className="muted">
+        {KIND_LABEL[e.kind]}
+        {styles.length ? ` · ${styles.map((s) => s.icon).join(' ')}` : ''}
+        {e.cuisine.length && !styles.length ? ` · ${e.cuisine.slice(0, 2).join(', ')}` : ''} · {'€'.repeat(e.price)} ·{' '}
+        {e.distanceKm.toFixed(1).replace('.', ',')} km
+      </span>
+      <div className="links">
+        {e.website && (
+          <a href={e.website} target="_blank" rel="noreferrer">
+            Website
+          </a>
+        )}
+        <a href={maps} target="_blank" rel="noreferrer">
+          Bewertungen
+        </a>
+      </div>
+    </li>
+  );
+}
+
+const SLEEP_LABEL: Record<Campsite['kind'], string> = { campsite: 'Campingplatz', motorhome: 'Stellplatz', free: 'Kostenlos' };
+
+function SleepRow({ c }: { c: Campsite }) {
+  return (
+    <li>
+      <strong>{c.name}</strong>{' '}
+      <span className="muted">
+        {SLEEP_LABEL[c.kind]} · {c.distanceKm.toFixed(1).replace('.', ',')} km
+        {c.features.length ? ` · ${c.features.filter((f) => f !== 'Kostenlos').slice(0, 4).join(', ')}` : ''}
+      </span>
+      <div className="links">
+        {c.website && (
+          <a href={c.website} target="_blank" rel="noreferrer">
+            Website
+          </a>
+        )}
+        <a href={c.osmUrl} target="_blank" rel="noreferrer">
+          Karte
+        </a>
+      </div>
+    </li>
+  );
+}
+
+function DayList({ plan }: { plan: Plan }) {
+  return (
+    <ol className="days">
+      {plan.days.map((d) => {
+        const stop = d.stopId ? plan.stops.find((s) => s.dest.id === d.stopId) : null;
+        const idx = stop ? plan.days.filter((x) => x.stopId === d.stopId && x.day < d.day).length : 0;
+        const idea = stop ? stop.dest.todo[idx % stop.dest.todo.length] : null;
+        return (
+          <li key={d.day} className={`day day-${d.kind}`}>
+            <div className="day-date">
+              <strong>Tag {d.day}</strong>
+              <span>{formatDay(d.date)}</span>
+            </div>
+            <div>
+              <div className="day-title">
+                {d.kind === 'stay' ? '🏕️ ' : '🚐 '}
+                {d.title}
+                {d.driveHours ? <span className="muted"> · ca. {fmtH(d.driveHours)}</span> : null}
+              </div>
+              {idea && <div className="muted small">Idee: {idea}</div>}
+              {d.passBy && d.passBy.length > 0 && <div className="muted small">Halt: {d.passBy.map((p) => p.name).join(', ')}</div>}
+              {d.sleepAt === 'Unterwegs' && <div className="muted small">Übernachtung unterwegs</div>}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
