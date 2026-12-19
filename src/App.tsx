@@ -1,6 +1,7 @@
 import { TripForm } from './components/TripForm';
 import { TripList } from './components/TripList';
 import { TripView } from './components/TripView';
+import { ImportView } from './components/Extras';
 import { defaultSettings, newTrip } from './defaults';
 import { go, useRoute } from './nav';
 import { useTrips } from './store';
@@ -11,7 +12,9 @@ export default function App() {
   const hydrated = useTrips.persist.hasHydrated();
 
   let content;
-  if (route[0] === 'neu') {
+  if (route[0] === 'teilen' && route[1]) {
+    content = <ImportView data={route[1]} />;
+  } else if (route[0] === 'neu') {
     content = (
       <TripForm
         initial={defaultSettings()}

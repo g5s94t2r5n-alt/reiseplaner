@@ -68,8 +68,8 @@ export function extractFerries(steps: OsrmStep[]): Ferry[] {
 /** Route zwischen zwei Orten mit Fähren. */
 export async function routeLeg(a: GeoPoint, b: GeoPoint): Promise<RoutedLeg> {
   const key = coordStr([a, b]);
-  const url = `${OSRM}/route/v1/driving/${key}?overview=simplified&geometries=geojson&steps=true`;
-  const data = await cached(`osrm-leg:${key}`, 14 * DAY, () =>
+  const url = `${OSRM}/route/v1/driving/${key}?overview=full&geometries=geojson&steps=true`;
+  const data = await cached(`osrm-leg2:${key}`, 14 * DAY, () =>
     limit(() => fetchJson<{ code: string; routes?: OsrmRoute[]; message?: string }>(url, {}, 30000)),
   );
   const r = data.routes?.[0];
@@ -87,4 +87,18 @@ export async function routeLeg(a: GeoPoint, b: GeoPoint): Promise<RoutedLeg> {
     ferries,
     geometry: r.geometry.coordinates.map(([lon, lat]) => [+lat.toFixed(5), +lon.toFixed(5)]),
   };
+}
+
+/**
+ * Fahrzeit-Matrix in Stunden (Camper-Faktor eingerechnet, null = nicht erreichbar).
+ * Der Demo-Server erlaubt bis zu 100 Punkte pro Anfrage.
+ */
+export async function durationMatrix(points: GeoPoint[]): Promise<(number | null)[][]> {
+  const key = coordStr(points);
+  const url = `${OSRM}/table/v1/driving/${key}?annotations=duration`;
+  const data = await cached(`osrm-table:${key}`, 14 * DAY, () =>
+    limit(() => fetchJson<{ code: string; durations?: (number | null)[][]; message?: string }>(url, {}, 45000)),
+  );
+  if (data.code !== 'Ok' || !data.durations) throw new Error(`Fahrzeiten nicht verfügbar (${data.message ?? data.code})`);
+  return data.durations.map((row) => row.map((sec) => (sec == null ? null : (sec / 3600) * 1.15)));
 }

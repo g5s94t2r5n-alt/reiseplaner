@@ -874,3 +874,137 @@ a {
 .day-travel .day-title {
   color: var(--fjord);
 }
+
+.plan-tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin: -0.4rem 0 1rem;
+}
+.navi {
+  font-size: 0.8rem;
+  display: inline-block;
+  margin-top: 0.2rem;
+}
+.overnights {
+  margin: 0 0 0.4rem 1.9rem;
+  display: grid;
+  gap: 0.3rem;
+}
+.overnight {
+  background: var(--surface);
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  padding: 0.5rem 0.7rem;
+  font-size: 0.88rem;
+}
+.mini {
+  list-style: none;
+  margin: 0.4rem 0 0;
+  padding: 0;
+}
+.mini li {
+  padding: 0.2rem 0;
+  font-size: 0.85rem;
+}
+.weather {
+  font-size: 0.9rem;
+  margin: 0.4rem 0 !important;
+}
+.big-number {
+  font-size: 1.8rem;
+  font-weight: 700;
+  color: var(--fjord);
+  margin: 0 0 0.6rem;
+}
+.cost-lines {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.8rem;
+}
+.cost-lines li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 1rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--line);
+}
+.cost-lines li .small {
+  grid-column: 1;
+  grid-row: 2;
+}
+.cost-lines strong {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.cost-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+}
+.cost-in {
+  display: grid;
+  grid-template-columns: 1fr 5.5rem auto;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.88rem;
+}
+.cost-in input {
+  width: 100%;
+  padding: 0.45rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 16px;
+}
+details summary {
+  cursor: pointer;
+  color: var(--fjord);
+}
+.share-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.share-body {
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.share-qr {
+  width: 150px;
+  height: 150px;
+  background: #fff;
+  border-radius: 8px;
+  flex: none;
+}
+.share-body > div {
+  flex: 1;
+  min-width: 180px;
+}
+.share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.share-actions a.btn {
+  text-decoration: none;
+  color: inherit;
+}
+.share-url {
+  width: 100%;
+  margin-top: 0.8rem;
+  padding: 0.5rem;
+  font-size: 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.error {
+  color: #b23b2e;
+}

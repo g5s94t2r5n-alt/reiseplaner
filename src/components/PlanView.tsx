@@ -6,7 +6,11 @@ import { planTrip, type Leg, type Plan, type PlannedStop } from '../planner/plan
 import { feedbackTags, type Scored } from '../planner/score';
 import { useTrips } from '../store';
 import type { Place, Trip } from '../types';
-import { useLegs, useNearby } from './hooks';
+import { useLegChecks, useLegs, useMatrixHours, useNearby } from './hooks';
+import { DESTINATIONS } from '../data/destinations';
+import { directionsUrl } from '../lib/gmaps';
+import type { LegCheck } from '../planner/roadcheck';
+import { CostCard, OvernightHints, ShareCard, WeatherLine } from './Extras';
 import type { RoutedLeg } from '../api/osrm';
 import type { Transit } from '../planner/approach';
 import { MapView } from './MapView';
@@ -19,15 +23,21 @@ const fmtH = (h: number) => {
 };
 const fmtKm = (km: number) => `${Math.round(km / 5) * 5} km`;
 
-export function usePlan(trip: Trip): Plan {
-  return useMemo(
-    () => planTrip(trip.settings, { feedback: trip.feedback, pinned: trip.pinned }),
-    [trip.settings, trip.feedback, trip.pinned],
+/** Plant zuerst mit geschätzten Fahrzeiten und, sobald geladen, mit echten (OSRM-Matrix). */
+export function usePlan(trip: Trip): { plan: Plan; real: boolean } {
+  const s = trip.settings;
+  const points = useMemo(() => [s.start, s.end ?? s.start, ...DESTINATIONS], [s.start, s.end]);
+  const { hours } = useMatrixHours(points);
+  const plan = useMemo(
+    () => planTrip(s, { feedback: trip.feedback, pinned: trip.pinned, hours: hours ?? undefined }),
+    [s, trip.feedback, trip.pinned, hours],
   );
+  return { plan, real: !!hours };
 }
 
 export function PlanView({ trip }: { trip: Trip }) {
-  const plan = usePlan(trip);
+  const { plan, real } = usePlan(trip);
+  const [sharing, setSharing] = useState(false);
   const saveTrip = useTrips((s) => s.saveTrip);
   const [tab, setTab] = useState<'route' | 'days'>('route');
 
@@ -47,6 +57,20 @@ export function PlanView({ trip }: { trip: Trip }) {
   const realH = plan.legs.reduce((h, l, i) => h + (routed[i]?.hours ?? l.hours), 0);
   const realKm = plan.legs.reduce((k, l, i) => k + (routed[i]?.km ?? l.km), 0);
   const ferries = routed.reduce((n, r) => n + (r?.ferries.length ?? 0), 0);
+  const checks = useLegChecks(routed, { heavy: trip.settings.camper.heavy, heightM: trip.settings.camper.heightM });
+  const allChecked = plan.legs.every((l, i) => checks[i] || l.hours < 0.05);
+  const tollFailed = checks.some((c) => c?.failed);
+  const tollNok = allChecked && !tollFailed ? checks.reduce((n, c) => n + (c?.tollNok ?? 0), 0) : null;
+  const tooLow = checks.flatMap((c) => c?.tooLow ?? []);
+  const norwayNights = plan.norwayTo - plan.norwayFrom;
+  const transitKm = plan.transit ? plan.transit.out.km + plan.transit.back.km : 0;
+  const routePoints = [
+    ...(trip.settings.home ? [trip.settings.home] : []),
+    trip.settings.start,
+    ...plan.stops.map((st) => st.dest),
+    trip.settings.end ?? trip.settings.start,
+    ...(trip.settings.home ? [trip.settings.home] : []),
+  ];
   const select = (id: string) => {
     setTab('route');
     setTimeout(() => document.getElementById(`stop-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
@@ -69,6 +93,24 @@ export function PlanView({ trip }: { trip: Trip }) {
         </div>
       </div>
       <MapView plan={plan} routed={routed} home={trip.settings.home ?? null} onSelect={select} />
+      <div className="plan-tools">
+        <span className="muted small">{real ? '✓ Mit echten Fahrzeiten geplant' : 'Plane mit geschätzten Fahrzeiten, echte werden geladen …'}</span>
+        <button type="button" className="btn small" onClick={() => setSharing(!sharing)}>
+          📱 Teilen & Google Maps
+        </button>
+      </div>
+      {sharing && <ShareCard trip={trip} routePoints={routePoints} onClose={() => setSharing(false)} />}
+      {tooLow.length > 0 && (
+        <div className="note note-warn">
+          <span className="note-icon" aria-hidden>
+            🚧
+          </span>
+          <p>
+            Zu niedrig für euren Camper ({trip.settings.camper.heightM.toLocaleString('de-DE')} m):{' '}
+            {tooLow.map((t) => `${t.name} (${t.heightM.toLocaleString('de-DE')} m${t.kind ? `, ${t.kind}` : ''})`).join('; ')}. Bitte Umfahrung prüfen.
+          </p>
+        </div>
+      )}
       {plan.warnings.map((w) => (
         <div key={w} className="note note-warn">
           <span className="note-icon" aria-hidden>
@@ -92,7 +134,10 @@ export function PlanView({ trip }: { trip: Trip }) {
           {plan.transit && <TransitBox t={plan.transit.out} />}
           {plan.legs.map((leg, i) => (
             <li key={`${leg.from.name}-${leg.to.name}-${i}`}>
-              <LegRow leg={leg} routed={routed[i]} maxH={trip.settings.prefs.maxDriveHours} />
+              <LegRow leg={leg} routed={routed[i]} check={checks[i]} maxH={trip.settings.prefs.maxDriveHours} />
+              {leg.transitNights > 0 && (
+                <OvernightHints leg={leg} routed={routed[i]} trip={trip} startDay={plan.days.find((d) => d.legIndex === i)?.day ?? 1} />
+              )}
               {plan.stops[i] && (
                 <StopCard
                   stop={plan.stops[i]}
@@ -113,6 +158,11 @@ export function PlanView({ trip }: { trip: Trip }) {
       ) : (
         <DayList plan={plan} />
       )}
+
+      <CostCard
+        trip={trip}
+        input={{ norwayKm: realKm, transitKm, nights: Math.max(0, norwayNights), ferries, tollNok, tollFailed }}
+      />
 
       {plan.alternatives.length > 0 && (
         <section className="alternatives">
@@ -170,7 +220,7 @@ function TransitBox({ t }: { t: Transit }) {
   );
 }
 
-function LegRow({ leg, routed: r, maxH }: { leg: Leg; routed: RoutedLeg | null | undefined; maxH: number }) {
+function LegRow({ leg, routed: r, check, maxH }: { leg: Leg; routed: RoutedLeg | null | undefined; check: LegCheck | null | undefined; maxH: number }) {
   const hours = r?.hours ?? leg.hours;
   const km = r?.km ?? leg.km;
   if (hours < 0.05) return null;
@@ -194,6 +244,14 @@ function LegRow({ leg, routed: r, maxH }: { leg: Leg; routed: RoutedLeg | null |
             ⛴️ Fähre {f.name !== 'Fähre' ? f.name : ''} · ca. {f.minutes} Min.
           </div>
         ))}
+        {check && check.tolls.length > 0 && (
+          <div className="ferry">
+            💳 Maut ca. {Math.round(check.tollNok)} NOK ({check.tolls.length} {check.tolls.length === 1 ? 'Station' : 'Stationen'})
+          </div>
+        )}
+        <a className="navi" href={directionsUrl([leg.from, ...leg.passBy, leg.to])} target="_blank" rel="noreferrer">
+          Navi
+        </a>
         {leg.passBy.length > 0 && (
           <div className="passby">
             Unterwegs: {leg.passBy.map((p) => p.name).join(', ')}
@@ -247,6 +305,7 @@ function StopCard({
           <li key={t}>{t}</li>
         ))}
       </ul>
+      <WeatherLine stop={stop} startDate={trip.settings.startDate} />
       {d.camperNote && <p className="camper-note">🚐 {d.camperNote}</p>}
       <div className="stop-actions">
         <button type="button" className={`btn small ${liked ? 'on' : ''}`} aria-pressed={!!liked} onClick={() => onFeedback(liked ? null : true)} title="Gefällt mir: ähnliche Orte bevorzugen">

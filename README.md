@@ -9,7 +9,14 @@ Du gibst ein, wann ihr fahrt, wie lange ihr Zeit habt, wo ihr ankommt (Fähre ab
 - **zeigt Karte und Tagesplan** mit echten Fahrzeiten und Fähren (OSRM),
 - **schlägt pro Ziel** Aktivitäten, Camper-Hinweise sowie Restaurants, Cafés, Campingplätze und Stellplätze aus OpenStreetMap vor, sortiert nach Essensvorlieben, Preisniveau und Fahrzeuglänge,
 - **lernt aus 👍 und 👎**: Ähnliche Orte werden bevorzugt oder seltener vorgeschlagen, 📌 plant einen Ort fest ein,
-- **gibt Hinweise zur Reisezeit**: Hauptsaison, Winterausrüstung, geschlossene Campingplätze, Polarnacht.
+- **gibt Hinweise zur Reisezeit**: Hauptsaison, Winterausrüstung, geschlossene Campingplätze, Polarnacht,
+- **plant die Anreise** ab dem Startort zu Hause mit passender Fähre (schnellster Weg markiert),
+- **plant mit echten Fahrzeiten** (OSRM-Matrix), sobald diese geladen sind,
+- **schlägt Plätze für Übernachtungen unterwegs** auf langen Etappen vor,
+- **zeigt Maut und zu niedrige Durchfahrten** entlang der Route (NVDB),
+- **schätzt die Kosten** (Diesel, Übernachtung, Maut, Fähren; Annahmen änderbar),
+- **zeigt typisches Wetter** pro Ziel (bzw. die Vorhersage kurz vor der Reise),
+- **teilt Reisen** per Link oder QR-Code und öffnet die Route in Google Maps.
 
 Alles ist kostenlos, ohne API-Schlüssel und ohne Konto. Reisen werden lokal im Browser gespeichert (IndexedDB).
 
@@ -38,8 +45,10 @@ npm run build
 | Fahrzeiten, Route, Fähren | OSRM-Demo-Server (Fahrzeit für Camper × 1,15, Fähre + 25 Min. Wartezeit) |
 | Ortssuche | Photon (komoot) |
 | Karte | OpenStreetMap-Kacheln |
+| Maut, Höhenbegrenzungen | NVDB (Statens vegvesen), Objekttypen 45 und 591 |
+| Wetter | Open-Meteo (Archiv der letzten 3 Jahre, 16-Tage-Vorhersage) |
 
-Ideen für später: Fährabfahrten über Entur, Straßenbeschränkungen für große Fahrzeuge aus der NVDB (Statens vegvesen), Mautstationen.
+Ideen für später: Fährabfahrten über Entur.
 
 ## Aufbau
 

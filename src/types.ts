@@ -110,6 +110,22 @@ export interface Feedback {
   tags: string[];
 }
 
+/** Annahmen für den Kostenüberblick (alles änderbar) */
+export interface CostSettings {
+  /** Liter pro 100 km */
+  consumption: number;
+  /** € pro Liter */
+  fuelPrice: number;
+  /** € pro Nacht in Norwegen */
+  perNight: number;
+  /** € pro Inlandsfähre in Norwegen */
+  perFerry: number;
+  /** € für die Fähre(n) nach Norwegen und zurück, laut Buchung */
+  mainFerry: number | null;
+  /** Kronen pro Euro */
+  nokPerEur: number;
+}
+
 export interface Trip {
   id: string;
   name: string;
@@ -119,4 +135,5 @@ export interface Trip {
   feedback: Feedback[];
   /** Orte, die auf jeden Fall in die Route sollen */
   pinned?: string[];
+  costs?: Partial<CostSettings>;
 }

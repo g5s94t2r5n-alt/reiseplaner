@@ -47,3 +47,13 @@ export async function searchNorway(query: string, signal?: AbortSignal, scope: '
       };
     });
 }
+
+/** Name des nächsten Orts zu einer Koordinate (Photon-Rückwärtssuche). */
+export async function reverseName(p: { lat: number; lon: number }): Promise<string | null> {
+  const url = `https://photon.komoot.io/reverse?lat=${p.lat.toFixed(4)}&lon=${p.lon.toFixed(4)}&lang=de&limit=1`;
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  const data = (await res.json()) as { features: PhotonFeature[] };
+  const f = data.features[0]?.properties;
+  return f ? (f.city ?? f.name ?? f.county ?? null) : null;
+}
