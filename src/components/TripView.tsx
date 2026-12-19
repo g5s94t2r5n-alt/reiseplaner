@@ -32,17 +32,29 @@ export function TripView({ trip }: { trip: Trip }) {
         <p className="trip-sub">
           {formatRange(s.startDate, s.days)} · {s.days} Tage
         </p>
-        <p className="trip-route">
-          {s.home && (
-            <>
+        {s.autoGateway ? (
+          s.home && (
+            <p className="trip-route">
               <span>{s.home.name}</span>
               <span aria-hidden>→</span>
-            </>
-          )}
-          <span>{s.start.name}</span>
-          <span aria-hidden>→</span>
-          <span>{s.home ? `${(s.end ?? s.start).name} → ${s.home.name}` : s.end ? s.end.name : `zurück nach ${s.start.name}`}</span>
-        </p>
+              <span>Norwegen</span>
+              <span aria-hidden>→</span>
+              <span>{s.home.name}</span>
+            </p>
+          )
+        ) : (
+          <p className="trip-route">
+            {s.home && (
+              <>
+                <span>{s.home.name}</span>
+                <span aria-hidden>→</span>
+              </>
+            )}
+            <span>{s.start.name}</span>
+            <span aria-hidden>→</span>
+            <span>{s.home ? `${(s.end ?? s.start).name} → ${s.home.name}` : s.end ? s.end.name : `zurück nach ${s.start.name}`}</span>
+          </p>
+        )}
         <div className="trip-head-actions">
           <button type="button" className="btn" onClick={() => go(`/reise/${trip.id}/bearbeiten`)}>
             Angaben ändern

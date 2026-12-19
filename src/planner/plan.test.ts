@@ -51,11 +51,11 @@ describe('Planung', () => {
     }
   });
   it('kurze Reise bleibt in der Nähe', () => {
-    const p = planTrip(settings({ days: 5, start: GATEWAYS.find((g) => g.id === 'kristiansand')! }));
+    const p = planTrip(settings({ days: 5, autoGateway: false, start: GATEWAYS.find((g) => g.id === 'kristiansand')! }));
     for (const st of p.stops) expect(st.dest.lat).toBeLessThan(62);
   });
   it('drei Wochen ab Oslo, Ende Bergen: Fjorde dabei, Fahrtage nicht zu lang', () => {
-    const s = settings({ days: 21, end: GATEWAYS.find((g) => g.id === 'bergen')! });
+    const s = settings({ days: 21, autoGateway: false, end: GATEWAYS.find((g) => g.id === 'bergen')! });
     s.prefs.maxDriveHours = 4;
     const p = planTrip(s);
     const ids = p.stops.map((x) => x.dest.id);
@@ -72,5 +72,36 @@ describe('Planung', () => {
     expect(transitNightsFor(4.3, 4)).toBe(0);
     expect(transitNightsFor(7, 4)).toBe(1);
     expect(transitNightsFor(13, 4)).toBe(3);
+  });
+});
+
+describe('Automatische Wahl des Wegs nach Norwegen', () => {
+  const munich = { name: 'München', lat: 48.14, lon: 11.58 };
+  const hamburg = { name: 'Hamburg', lat: 53.55, lon: 9.99 };
+  it('wählt einen bekannten Weg und begründet ihn', () => {
+    const p = planTrip(settings({ days: 14 }));
+    expect(GATEWAYS.map((g) => g.id)).toContain(p.start.id);
+    expect(p.autoReason).toBeTruthy();
+    expect(p.days).toHaveLength(14);
+  });
+  it('Nordnorwegen-Fans in drei Wochen: Tage gehen auf', () => {
+    const s = settings({ days: 21, home: hamburg });
+    s.prefs.interests = { midnightSun: 2, islands: 2 };
+    const p = planTrip(s);
+    expect(p.days).toHaveLength(21);
+    expect(p.days.map((d) => d.day)).toEqual(Array.from({ length: 21 }, (_, i) => i + 1));
+  });
+  it('Fjord-Fans ab München: Weg passt zu den Fjorden im Westen', () => {
+    const s = settings({ days: 16, home: munich });
+    s.prefs.interests = { fjords: 2, waterfalls: 2 };
+    const p = planTrip(s);
+    expect(p.days).toHaveLength(16);
+    expect(p.start.id).not.toBe('svinesund');
+  });
+  it('ausgeschaltet bleibt der gewählte Weg', () => {
+    const g = GATEWAYS.find((x) => x.id === 'bergen')!;
+    const p = planTrip(settings({ days: 10, autoGateway: false, start: g }));
+    expect(p.start.id).toBe('bergen');
+    expect(p.autoReason).toBeUndefined();
   });
 });

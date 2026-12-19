@@ -97,6 +97,8 @@ export interface TripSettings {
   start: Gateway;
   /** null = Rundreise, zurück zum Start */
   end: Gateway | null;
+  /** Hin- und Rückweg (Fähre/Grenze) automatisch wählen; start/end sind dann nur Vorgabe */
+  autoGateway?: boolean;
   camper: Camper;
   travelers: Travelers;
   prefs: Preferences;

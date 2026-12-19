@@ -1,7 +1,9 @@
 import type { Destination } from '../data/destinations';
 import { addDays, tripMonths } from '../lib/dates';
 import { estimateHours, estimateKm } from '../lib/geo';
-import type { Feedback, GeoPoint, Pace, Place, TripSettings } from '../types';
+import type { Feedback, Gateway, GeoPoint, Pace, Place, TripSettings } from '../types';
+import { GATEWAYS } from '../data/gateways';
+import { estimateMotorwayHours } from './approach';
 import { rankDestinations, type Scored } from './score';
 import { planTransit, type Transit, type TravelDay } from './approach';
 
@@ -43,6 +45,11 @@ export interface DayPlan {
 }
 
 export interface Plan {
+  /** tatsächlich genutzter Weg nach Norwegen und zurück */
+  start: Gateway;
+  end: Gateway | null;
+  /** automatisch gewählt, mit Begründung */
+  autoReason?: string;
   /** An- und Rückreise von zu Hause (nur mit Startort) */
   transit?: { out: Transit; back: Transit };
   /** erster und letzter Tag in Norwegen */
@@ -273,6 +280,8 @@ function planNorway(s: TripSettings, opts: PlanOptions = {}): Plan {
 
   const chosenIds = new Set(chosen.map((c) => c.sc.dest.id));
   return {
+    start: s.start,
+    end: s.end,
     norwayFrom: 1,
     norwayTo: days.length,
     stops,
@@ -287,7 +296,7 @@ function planNorway(s: TripSettings, opts: PlanOptions = {}): Plan {
 }
 
 /** Plant die Reise; mit Startort zu Hause inklusive An- und Rückreise. */
-export function planTrip(s: TripSettings, opts: PlanOptions = {}): Plan {
+function planFixed(s: TripSettings, opts: PlanOptions = {}): Plan {
   if (!s.home) return planNorway(s, opts);
   const maxT = s.transitMaxHours ?? 8;
   const end = s.end ?? s.start;
@@ -336,4 +345,53 @@ export function planTrip(s: TripSettings, opts: PlanOptions = {}): Plan {
     days,
     warnings,
   };
+}
+
+/** Ohne Startort rechnen wir die Anfahrt grob ab Hamburg, nur um Wege zu vergleichen. */
+const DEFAULT_ORIGIN = { lat: 53.55, lon: 9.99 };
+
+/**
+ * Wert eines Plans: Summe der Zielbewertungen (längere Aufenthalte zählen etwas mehr)
+ * abzüglich Fahrzeit. So gewinnt der Weg, der am meisten Passendes in die Tage bringt.
+ */
+export function planValue(p: Plan, s: TripSettings): number {
+  const stops = p.stops.reduce((v, st) => v + st.scored.score * (1 + 0.25 * Math.max(0, st.nights - 1)), 0);
+  let travel = p.totalDriveHours * 0.35;
+  for (const g of [p.start, p.end ?? p.start]) {
+    if (!s.home) travel += (estimateMotorwayHours(DEFAULT_ORIGIN, g.port ?? g) + (g.crossingHours ?? 0) * 0.5) * 0.15;
+    if (g.overnight) travel += 1;
+  }
+  if (p.transit) travel += (p.transit.out.driveHours + p.transit.back.driveHours) * 0.15;
+  return stops - travel;
+}
+
+/** Plant die Reise. Mit automatischer Wahl werden alle Wege nach Norwegen durchprobiert. */
+export function planTrip(s: TripSettings, opts: PlanOptions = {}): Plan {
+  if (!s.autoGateway) return planFixed(s, opts);
+  const evalPlan = (start: Gateway, end: Gateway | null) => {
+    const p = planFixed({ ...s, start, end }, opts);
+    return { p, v: planValue(p, s) };
+  };
+  // 1. gleicher Weg hin und zurück
+  let best = GATEWAYS.map((g) => evalPlan(g, null)).sort((a, b) => b.v - a.v)[0];
+  // 2. mit dem besten Hinweg jeden anderen Rückweg probieren, dann umgekehrt
+  for (const e of GATEWAYS) {
+    if (e.id === best.p.start.id) continue;
+    const c = evalPlan(best.p.start, e);
+    if (c.v > best.v + 0.5) best = c;
+  }
+  const backId = (best.p.end ?? best.p.start).id;
+  for (const g of GATEWAYS) {
+    if (g.id === best.p.start.id) continue;
+    const c = evalPlan(g, backId === g.id ? null : (best.p.end ?? best.p.start));
+    if (c.v > best.v + 0.5) best = c;
+  }
+  const p = best.p;
+  const way = (g: Gateway, back: boolean) => (g.port ? `${back ? g.back : g.via}` : g.via);
+  const endG = p.end ?? p.start;
+  const reason =
+    endG.id === p.start.id
+      ? `Hin und zurück über ${p.start.name} (${way(p.start, false)}), weil eure Ziele von dort am besten erreichbar sind.`
+      : `Hin über ${p.start.name} (${way(p.start, false)}), zurück über ${endG.name} (${way(endG, true)}). So fahrt ihr keine Strecke doppelt.`;
+  return { ...p, autoReason: reason };
 }

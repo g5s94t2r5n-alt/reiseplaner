@@ -89,8 +89,10 @@ function WhenStep({ s, patch }: StepProps) {
   const transit = useMemo(() => {
     if (!s.home) return null;
     const maxT = s.transitMaxHours ?? 8;
-    return { out: planTransit(s.home, s.start, maxT, 'out').days.length, back: planTransit(s.home, s.end ?? s.start, maxT, 'back').days.length };
-  }, [s.home, s.start, s.end, s.transitMaxHours]);
+    const start = s.autoGateway ? (gatewayOptions(s.home, maxT)[0]?.gateway ?? s.start) : s.start;
+    const end = s.autoGateway ? start : (s.end ?? s.start);
+    return { out: planTransit(s.home, start, maxT, 'out').days.length, back: planTransit(s.home, end, maxT, 'back').days.length };
+  }, [s.home, s.start, s.end, s.transitMaxHours, s.autoGateway]);
   const norwayDays = transit ? s.days - transit.out - transit.back : s.days;
   const notes = useMemo(() => {
     const d = durationNote(s.days);
@@ -112,7 +114,7 @@ function WhenStep({ s, patch }: StepProps) {
         label={transit ? 'Reisedauer insgesamt, mit An- und Rückreise' : 'Reisedauer in Norwegen'}
         hint={
           transit
-            ? `${formatDay(s.startDate)} bis ${formatDay(endDate(s.startDate, s.days))} · Anreise ${transit.out} ${transit.out === 1 ? 'Tag' : 'Tage'}, Rückreise ${transit.back} ${transit.back === 1 ? 'Tag' : 'Tage'}, in Norwegen ${Math.max(0, norwayDays)} Tage`
+            ? `${formatDay(s.startDate)} bis ${formatDay(endDate(s.startDate, s.days))} · Anreise ${transit.out} ${transit.out === 1 ? 'Tag' : 'Tage'}, Rückreise ${transit.back} ${transit.back === 1 ? 'Tag' : 'Tage'}, in Norwegen ${s.autoGateway ? 'etwa ' : ''}${Math.max(0, norwayDays)} Tage`
             : `${formatDay(s.startDate)} bis ${formatDay(endDate(s.startDate, s.days))}`
         }
       >
@@ -215,12 +217,35 @@ function RouteStep({ s, patch }: StepProps) {
           <Stepper value={maxT} min={3} max={12} step={0.5} unit="Std." format={(v) => v.toLocaleString('de-DE')} onChange={(transitMaxHours) => patch({ transitMaxHours })} />
         </Field>
       )}
-      <Field label={s.home ? 'Weg nach Norwegen' : 'Ankunft in Norwegen'}>
-        <GatewayPicker value={s.start} home={s.home} maxT={maxT} onChange={(g) => g && patch({ start: g })} />
+      <Field
+        label={s.home ? 'Weg nach Norwegen und zurück' : 'Ankunft in Norwegen'}
+        hint={
+          s.autoGateway
+            ? s.home
+              ? 'Ich suche Fähre oder Grenzübergang hin und zurück so aus, dass es zu euren Zielen passt.'
+              : 'Ich suche Ankunft und Abreise so aus, dass es zu euren Zielen passt.'
+            : undefined
+        }
+      >
+        <Segmented
+          value={s.autoGateway ? 'auto' : 'manual'}
+          options={[
+            { value: 'auto', label: 'Automatisch' },
+            { value: 'manual', label: 'Selbst wählen' },
+          ]}
+          onChange={(v) => patch({ autoGateway: v === 'auto' })}
+        />
       </Field>
-      <Field label="Rückweg" hint="Zum Beispiel über Oslo hin und von Bergen zurück.">
-        <GatewayPicker value={s.end} home={s.home} maxT={maxT} onChange={(end) => patch({ end: end && end.id === s.start.id ? null : end })} allowRound />
-      </Field>
+      {!s.autoGateway && (
+        <>
+          <Field label={s.home ? 'Hinweg' : 'Ankunft'}>
+            <GatewayPicker value={s.start} home={s.home} maxT={maxT} onChange={(g) => g && patch({ start: g })} />
+          </Field>
+          <Field label="Rückweg" hint="Zum Beispiel über Oslo hin und von Bergen zurück.">
+            <GatewayPicker value={s.end} home={s.home} maxT={maxT} onChange={(end) => patch({ end: end && end.id === s.start.id ? null : end })} allowRound />
+          </Field>
+        </>
+      )}
     </section>
   );
 }

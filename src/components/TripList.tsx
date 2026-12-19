@@ -25,7 +25,7 @@ export function TripList() {
                 <button type="button" onClick={() => go(`/reise/${t.id}`)}>
                   <strong>{t.name}</strong>
                   <span>
-                    {formatRange(t.settings.startDate, t.settings.days)} · {t.settings.days} Tage · ab {t.settings.start.name}
+                    {formatRange(t.settings.startDate, t.settings.days)} · {t.settings.days} Tage {t.settings.autoGateway ? (t.settings.home ? ` · ab ${t.settings.home.name}` : '') : ` · ab ${t.settings.start.name}`}
                   </span>
                 </button>
               </li>

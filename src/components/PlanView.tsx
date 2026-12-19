@@ -8,6 +8,7 @@ import { useTrips } from '../store';
 import type { Place, Trip } from '../types';
 import { useLegChecks, useLegs, useMatrixHours, useNearby } from './hooks';
 import { DESTINATIONS } from '../data/destinations';
+import { GATEWAYS } from '../data/gateways';
 import { directionsUrl } from '../lib/gmaps';
 import type { LegCheck } from '../planner/roadcheck';
 import { CostCard, OvernightHints, ShareCard, WeatherLine } from './Extras';
@@ -26,7 +27,10 @@ const fmtKm = (km: number) => `${Math.round(km / 5) * 5} km`;
 /** Plant zuerst mit geschätzten Fahrzeiten und, sobald geladen, mit echten (OSRM-Matrix). */
 export function usePlan(trip: Trip): { plan: Plan; real: boolean } {
   const s = trip.settings;
-  const points = useMemo(() => [s.start, s.end ?? s.start, ...DESTINATIONS], [s.start, s.end]);
+  const points = useMemo(
+    () => (s.autoGateway ? [...GATEWAYS, ...DESTINATIONS] : [s.start, s.end ?? s.start, ...DESTINATIONS]),
+    [s.start, s.end, s.autoGateway],
+  );
   const { hours } = useMatrixHours(points);
   const plan = useMemo(
     () => planTrip(s, { feedback: trip.feedback, pinned: trip.pinned, hours: hours ?? undefined }),
@@ -66,9 +70,9 @@ export function PlanView({ trip }: { trip: Trip }) {
   const transitKm = plan.transit ? plan.transit.out.km + plan.transit.back.km : 0;
   const routePoints = [
     ...(trip.settings.home ? [trip.settings.home] : []),
-    trip.settings.start,
+    plan.start,
     ...plan.stops.map((st) => st.dest),
-    trip.settings.end ?? trip.settings.start,
+    plan.end ?? plan.start,
     ...(trip.settings.home ? [trip.settings.home] : []),
   ];
   const select = (id: string) => {
@@ -99,6 +103,23 @@ export function PlanView({ trip }: { trip: Trip }) {
           📱 Teilen & Google Maps
         </button>
       </div>
+      {plan.autoReason && (
+        <div className="note">
+          <span className="note-icon" aria-hidden>
+            {plan.start.kind === 'ferry' || plan.end?.kind === 'ferry' ? '⛴️' : '🚐'}
+          </span>
+          <p>
+            {plan.autoReason}{' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => saveTrip({ ...trip, settings: { ...trip.settings, autoGateway: false, start: plan.start, end: plan.end } })}
+            >
+              So festhalten
+            </button>
+          </p>
+        </div>
+      )}
       {sharing && <ShareCard trip={trip} routePoints={routePoints} onClose={() => setSharing(false)} />}
       {tooLow.length > 0 && (
         <div className="note note-warn">
@@ -151,7 +172,7 @@ export function PlanView({ trip }: { trip: Trip }) {
           ))}
           <li className="route-end">
             <span className="route-dot" aria-hidden />
-            <strong>{(trip.settings.end ?? trip.settings.start).name}</strong> · {plan.transit ? 'Abschied von Norwegen' : 'Ende der Reise'}
+            <strong>{(plan.end ?? plan.start).name}</strong> · {plan.transit ? 'Abschied von Norwegen' : 'Ende der Reise'}
           </li>
           {plan.transit && <TransitBox t={plan.transit.back} />}
         </ol>
