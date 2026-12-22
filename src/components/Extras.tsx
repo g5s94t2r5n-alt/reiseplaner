@@ -1,30 +1,38 @@
 import { useEffect, useState } from 'react';
 import { renderSVG } from 'uqr';
-import { rankCampsites } from '../api/places';
+import { nearbyPlaces, rankCampsites } from '../api/places';
+import { reverseName } from '../lib/geocode';
 import { addDays } from '../lib/dates';
 import { lerp, pointAlong } from '../lib/geo';
 import { directionsChunks } from '../lib/gmaps';
 import { decodeTrip, shareUrl } from '../lib/share';
 import { costLines, costTotal, defaultCosts, type CostInput } from '../planner/costs';
-import type { Leg, PlannedStop } from '../planner/plan';
+import type { Leg, Plan, PlannedStop } from '../planner/plan';
 import type { RoutedLeg } from '../api/osrm';
 import { go } from '../nav';
 import { useTrips } from '../store';
 import type { CostSettings, GeoPoint, Trip } from '../types';
 import { useNearby, usePlaceName, useWeather } from './hooks';
+import { SyncSection } from './Sync';
 
 /* ---------- Übernachtung auf langen Etappen ---------- */
 
-export function OvernightHints({ leg, routed, trip, startDay }: { leg: Leg; routed: RoutedLeg | null | undefined; trip: Trip; startDay: number }) {
+/** Wo ungefähr unterwegs übernachtet wird: gleichmäßig verteilt entlang der Strecke. */
+export function overnightPoints(leg: Leg, routed: RoutedLeg | null | undefined): GeoPoint[] {
   const n = leg.transitNights;
   const line = routed?.geometry.map(([lat, lon]) => ({ lat, lon }));
+  return Array.from({ length: n }, (_, i) => {
+    const t = (i + 1) / (n + 1);
+    return line ? pointAlong(line, t) : lerp(leg.from, leg.to, t);
+  });
+}
+
+export function OvernightHints({ leg, routed, trip, startDay }: { leg: Leg; routed: RoutedLeg | null | undefined; trip: Trip; startDay: number }) {
   return (
     <div className="overnights">
-      {Array.from({ length: n }, (_, i) => {
-        const t = (i + 1) / (n + 1);
-        const p = line ? pointAlong(line, t) : lerp(leg.from, leg.to, t);
-        return <OvernightHint key={i} p={p} trip={trip} night={startDay + i} />;
-      })}
+      {overnightPoints(leg, routed).map((p, i) => (
+        <OvernightHint key={i} p={p} trip={trip} night={startDay + i} />
+      ))}
     </div>
   );
 }
@@ -201,6 +209,7 @@ export function ShareCard({ trip, routePoints, onClose }: { trip: Trip; routePoi
         </div>
       </div>
       {url && <input className="share-url" readOnly value={url} onFocus={(e) => e.target.select()} aria-label="Link zur Reise" />}
+      <SyncSection trip={trip} />
       <h3>Route in Google Maps</h3>
       <div className="share-actions">
         {maps.map((m, i) => (
@@ -244,5 +253,51 @@ export function ImportView({ data }: { data: string }) {
         )}
       </div>
     </section>
+  );
+}
+
+/* ---------- Für unterwegs speichern ---------- */
+
+/**
+ * Lädt alles, was der Plan unterwegs braucht, vorab in den Gerätespeicher:
+ * Essen & Schlafen an jedem Ziel, Plätze für Nächte unterwegs und Ortsnamen.
+ * Routen, Maut und Wetter liegen schon im Speicher, sobald der Plan einmal angezeigt wurde.
+ */
+export function OfflinePrep({ plan, routed }: { plan: Plan; routed: (RoutedLeg | null)[] }) {
+  const [state, setState] = useState<{ done: number; total: number; failed: number } | null>(null);
+  const run = async () => {
+    const jobs: (() => Promise<unknown>)[] = [
+      ...plan.stops.map((st) => () => nearbyPlaces(st.dest)),
+      ...plan.legs.flatMap((l, i) => overnightPoints(l, routed[i]).flatMap((p) => [() => nearbyPlaces(p), () => reverseName(p)])),
+    ];
+    let done = 0;
+    let failed = 0;
+    setState({ done, total: jobs.length, failed });
+    for (const job of jobs) {
+      try {
+        await job();
+      } catch {
+        failed++;
+      }
+      done++;
+      setState({ done, total: jobs.length, failed });
+    }
+  };
+  const busy = state && state.done < state.total;
+  return (
+    <div className="card offline-prep">
+      <button type="button" className="btn small" onClick={run} disabled={!!busy}>
+        📥 Für unterwegs speichern
+      </button>
+      <span className="muted small">
+        {!state
+          ? 'Lädt Restaurants und Stellplätze für alle Ziele, damit der Plan auch ohne Netz funktioniert.'
+          : busy
+            ? `Speichere … ${state.done} von ${state.total}`
+            : state.failed
+              ? `Gespeichert, ${state.failed} von ${state.total} gerade nicht erreichbar. Später nochmal tippen.`
+              : 'Alles gespeichert. Die Karte zeigt offline die Bereiche, die du dir vorher einmal angesehen hast.'}
+      </span>
+    </div>
   );
 }

@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "places": "vite build --ssr scripts/fetch-places.ts --outDir build-scripts --emptyOutDir && node build-scripts/fetch-places.js"
   },
   "dependencies": {
     "idb-keyval": "^6.3.0",

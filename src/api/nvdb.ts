@@ -29,6 +29,8 @@ export interface TollStation extends GeoPoint {
   small: number | null;
   /** NOK für Fahrzeuge über 3,5 t */
   large: number | null;
+  /** Stationen einer Passiergruppe mit Stundenregel kosten innerhalb einer Stunde nur einmal */
+  group?: number | null;
 }
 
 export interface HeightLimit extends GeoPoint {
@@ -79,6 +81,7 @@ export async function tollStations(bbox: [number, number, number, number]): Prom
         name: String(prop(o, 'Navn bomstasjon') ?? prop(o, 'Navn bompengeanlegg') ?? 'Mautstation'),
         small: num(prop(o, 'Takst liten bil')),
         large: num(prop(o, 'Takst stor bil')),
+        group: num(prop(o, 'Timesregel, passeringsgruppe')),
       },
     ];
   });

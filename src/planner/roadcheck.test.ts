@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseWktPoints } from '../api/nvdb';
+import { sumTolls } from './roadcheck';
 import { distToLineKm, pointAlong } from '../lib/geo';
 
 describe('NVDB und Geometrie', () => {
@@ -21,5 +22,20 @@ describe('NVDB und Geometrie', () => {
   it('Punkt entlang der Linie', () => {
     const p = pointAlong([{ lat: 60, lon: 10 }, { lat: 60, lon: 12 }], 0.5);
     expect(p.lon).toBeCloseTo(11, 2);
+  });
+});
+
+describe('Maut zusammenfassen', () => {
+  it('Osloer Ring zählt einmal, Rampen gar nicht, beide Richtungen einmal', () => {
+    const r = sumTolls([
+      { name: 'Påkjøring operatunnelen', nok: 42, group: 1 },
+      { name: 'E6 Lodalen', nok: 42, group: 1 },
+      { name: 'E6 Lodalen', nok: 40, group: 1 },
+      { name: 'E6 Alnabru', nok: 42, group: 1 },
+      { name: 'E6 Vien', nok: 23, group: null },
+      { name: 'E6 Vien', nok: 23, group: null },
+      { name: 'Rv.13 Hardangerbrua', nok: 143 },
+    ]);
+    expect(r.map((x) => x.nok).sort((a, b) => a - b)).toEqual([23, 42, 143]);
   });
 });

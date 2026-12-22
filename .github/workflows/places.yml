@@ -1,0 +1,47 @@
+# Lädt Restaurants, Stellplätze und Sehenswürdigkeiten für alle Ziele aus OpenStreetMap,
+# speichert sie in public/data/places.json und veröffentlicht die App danach neu.
+name: Ortsdaten
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 1 * *' # am 1. jedes Monats
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: places
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: npm
+      - run: npm ci
+      - run: npm run places
+      - name: Änderungen speichern
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/data/places.json
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git commit -m "Ortsdaten aus OpenStreetMap aktualisiert"
+            git push
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: App neu veröffentlichen
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run "Veröffentlichen" --ref main

@@ -1,3 +1,4 @@
+import { SyncBadge } from './Sync';
 import { FOOD_STYLES, INTERESTS, unavailableInterests } from '../data/interests';
 import { formatRange, tripMonths } from '../lib/dates';
 import { durationNote, seasonNotes } from '../lib/season';
@@ -55,6 +56,7 @@ export function TripView({ trip }: { trip: Trip }) {
             <span>{s.home ? `${(s.end ?? s.start).name} → ${s.home.name}` : s.end ? s.end.name : `zurück nach ${s.start.name}`}</span>
           </p>
         )}
+        <SyncBadge trip={trip} />
         <div className="trip-head-actions">
           <button type="button" className="btn" onClick={() => go(`/reise/${trip.id}/bearbeiten`)}>
             Angaben ändern

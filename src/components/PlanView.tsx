@@ -11,7 +11,7 @@ import { DESTINATIONS } from '../data/destinations';
 import { GATEWAYS } from '../data/gateways';
 import { directionsUrl } from '../lib/gmaps';
 import type { LegCheck } from '../planner/roadcheck';
-import { CostCard, OvernightHints, ShareCard, WeatherLine } from './Extras';
+import { CostCard, OfflinePrep, OvernightHints, ShareCard, WeatherLine } from './Extras';
 import type { RoutedLeg } from '../api/osrm';
 import type { Transit } from '../planner/approach';
 import { MapView } from './MapView';
@@ -121,6 +121,7 @@ export function PlanView({ trip }: { trip: Trip }) {
         </div>
       )}
       {sharing && <ShareCard trip={trip} routePoints={routePoints} onClose={() => setSharing(false)} />}
+      <OfflinePrep plan={plan} routed={routed} />
       {tooLow.length > 0 && (
         <div className="note note-warn">
           <span className="note-icon" aria-hidden>
@@ -396,7 +397,17 @@ function Nearby({ trip, stop }: { trip: Trip; stop: PlannedStop }) {
           </button>
         </p>
       )}
-      <p className="muted small">Daten: © OpenStreetMap-Mitwirkende. Ohne Bewertungen, Öffnungszeiten bitte prüfen.</p>
+      <p className="muted small">
+        Daten: © OpenStreetMap-Mitwirkende{q.data.storedAt ? `, Stand ${formatDay(q.data.storedAt)}` : ''}. Ohne Bewertungen, Öffnungszeiten bitte prüfen.
+        {q.data.storedAt && (
+          <>
+            {' '}
+            <button type="button" className="link" onClick={() => setAttempt(attempt + 1)}>
+              Aktuell laden
+            </button>
+          </>
+        )}
+      </p>
     </div>
   );
 }

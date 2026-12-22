@@ -1008,3 +1008,17 @@ details summary {
 .error {
   color: #b23b2e;
 }
+
+.offline-bar {
+  background: #fff4d6;
+  color: #6b4e00;
+  font-size: 0.85rem;
+  padding: 0.4rem 1rem;
+  text-align: center;
+}
+.offline-prep {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}

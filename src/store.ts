@@ -6,15 +6,18 @@ import type { Trip } from './types';
 interface TripState {
   trips: Record<string, Trip>;
   saveTrip: (trip: Trip) => void;
+  /** speichert ohne updatedAt zu ändern (für den Abgleich) */
+  putTrip: (trip: Trip) => void;
   deleteTrip: (id: string) => void;
 }
 
-/** Trips liegen nur lokal im Browser (IndexedDB): kein Konto, kein Server. */
+/** Trips liegen lokal im Browser (IndexedDB). Nur bei „Gemeinsam planen“ geht eine verschlüsselte Kopie an den Sync-Server. */
 export const useTrips = create<TripState>()(
   persist(
     (setState) => ({
       trips: {},
       saveTrip: (trip) => setState((s) => ({ trips: { ...s.trips, [trip.id]: { ...trip, updatedAt: Date.now() } } })),
+      putTrip: (trip) => setState((s) => ({ trips: { ...s.trips, [trip.id]: trip } })),
       deleteTrip: (id) =>
         setState((s) => {
           const trips = { ...s.trips };

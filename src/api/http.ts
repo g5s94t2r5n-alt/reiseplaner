@@ -6,25 +6,43 @@ const memory = new Map<string, unknown>();
  * Lädt einen Wert über `load` und speichert ihn im Speicher und in IndexedDB.
  * So werden die kostenlosen APIs geschont und wiederholte Planungen sind schnell.
  */
+const inflight = new Map<string, Promise<unknown>>();
+
 export async function cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
   if (memory.has(key)) return memory.get(key) as T;
-  try {
-    const hit = (await get(key)) as { t: number; v: T } | undefined;
-    if (hit && Date.now() - hit.t < ttlMs) {
-      memory.set(key, hit.v);
-      return hit.v;
+  // Gleiche Anfrage läuft schon: auf deren Ergebnis warten statt doppelt zu laden
+  const running = inflight.get(key);
+  if (running) return running as Promise<T>;
+  const p = (async () => {
+    let stale: { t: number; v: T } | undefined;
+    try {
+      const hit = (await get(key)) as { t: number; v: T } | undefined;
+      if (hit && Date.now() - hit.t < ttlMs) {
+        memory.set(key, hit.v);
+        return hit.v;
+      }
+      stale = hit;
+    } catch {
+      // IndexedDB nicht verfügbar (z. B. privates Fenster) – einfach ohne Cache weiter
     }
-  } catch {
-    // IndexedDB nicht verfügbar (z. B. privates Fenster) – einfach ohne Cache weiter
-  }
-  const value = await load();
-  memory.set(key, value);
+    let value: T;
+    try {
+      value = await load();
+    } catch (e) {
+      // Kein Netz oder Dienst überlastet: lieber ältere Daten zeigen als gar keine
+      if (stale) return stale.v;
+      throw e;
+    }
+    memory.set(key, value);
+    set(key, { t: Date.now(), v: value }).catch(() => {});
+    return value;
+  })();
+  inflight.set(key, p);
   try {
-    await set(key, { t: Date.now(), v: value });
-  } catch {
-    // ignorieren
+    return await p;
+  } finally {
+    inflight.delete(key);
   }
-  return value;
 }
 
 export const DAY = 24 * 60 * 60 * 1000;

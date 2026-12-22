@@ -122,7 +122,11 @@ const SIGHT_KIND: Record<string, string> = {
 export async function nearbyPlaces(
   center: GeoPoint,
   opts: { eatKm?: number; sleepKm?: number; force?: boolean } = {},
-): Promise<NearbyPlaces & { fallback?: boolean }> {
+): Promise<NearbyPlaces & { fallback?: boolean; storedAt?: string }> {
+  if (!opts.force) {
+    const st = await storedPlaces(center).catch(() => null);
+    if (st) return st;
+  }
   try {
     return await overpassNearby(center, opts);
   } catch {
@@ -147,10 +151,16 @@ async function overpassNearby(center: GeoPoint, opts: { eatKm?: number; sleepKm?
 out center tags qt;`;
   const data = await overpass<{ elements: OsmElement[] }>(ql, `near:${at}:${eatM}:${sleepM}`, { timeoutMs: 25000, force: opts.force });
 
+  return parseElements(center, data.elements);
+}
+
+
+/** Wandelt Overpass-Elemente in Lokale, Plätze und Sehenswürdigkeiten um. */
+export function parseElements(center: GeoPoint, elements: OsmElement[]): NearbyPlaces {
   const eat: Eatery[] = [];
   const sleep: Campsite[] = [];
   const sights: Sight[] = [];
-  for (const e of data.elements) {
+  for (const e of elements) {
     const p = pos(e);
     const t = e.tags ?? {};
     if (!p) continue;
@@ -267,4 +277,84 @@ async function photonNearby(center: GeoPoint): Promise<NearbyPlaces> {
     }
   }
   return { eat, sleep, sights: [] };
+}
+
+/* ---------- Vorab gespeicherte Daten für die kuratierten Ziele ---------- */
+
+/**
+ * Ein GitHub-Workflow lädt Restaurants, Stellplätze und Sehenswürdigkeiten für alle Ziele
+ * regelmäßig aus OpenStreetMap und legt sie als data/places.json neben die App.
+ * So klappt es auch, wenn Overpass ausgelastet ist, und ohne Netz (der Service Worker speichert die Datei).
+ */
+export interface PlacesFile {
+  generated: string;
+  places: Record<string, NearbyPlaces & GeoPoint>;
+}
+
+let storedFile: Promise<PlacesFile | null> | null = null;
+
+export function loadPlacesFile(): Promise<PlacesFile | null> {
+  if (!storedFile) {
+    storedFile = fetch(`${import.meta.env.BASE_URL}data/places.json`)
+      .then((r) => (r.ok ? (r.json() as Promise<PlacesFile>) : null))
+      .catch(() => null)
+      .then((f) => {
+        if (!f) storedFile = null; // später nochmal versuchen
+        return f;
+      });
+  }
+  return storedFile;
+}
+
+/** Liegt ein gespeichertes Ziel höchstens 1 km entfernt, nehmen wir dessen Daten. */
+export async function storedPlaces(center: GeoPoint): Promise<(NearbyPlaces & { storedAt: string }) | null> {
+  const f = await loadPlacesFile();
+  if (!f) return null;
+  for (const p of Object.values(f.places)) {
+    if (haversineKm(p, center) <= 1) {
+      const fix = <T extends GeoPoint & { distanceKm: number }>(l: T[]) => l.map((x) => ({ ...x, distanceKm: haversineKm(center, x) }));
+      return { eat: fix(p.eat), sleep: fix(p.sleep), sights: fix(p.sights), storedAt: f.generated };
+    }
+  }
+  return null;
+}
+
+/**
+ * Wählt für die gespeicherte Datei eine handliche Auswahl aus: die besten Lokale je Stil,
+ * dazu die nächstgelegenen mit guten Angaben, alle passenden Stellplätze und die wichtigsten Sehenswürdigkeiten.
+ */
+export function compactPlaces(np: NearbyPlaces, limits = { eat: 30, sleep: 25, sights: 15 }): NearbyPlaces {
+  const info = (e: Eatery) => (e.website ? 1 : 0) + (e.openingHours ? 0.5 : 0) + (e.cuisine.length ? 0.5 : 0) - e.distanceKm * 0.3;
+  const eat = new Map<string, Eatery>();
+  const styles: FoodStyleId[] = ['seafood', 'traditional', 'cafes', 'streetFood', 'vegetarian', 'fineDining'];
+  for (const s of styles) {
+    np.eat
+      .filter((e) => e.styles.includes(s))
+      .sort((a, b) => info(b) - info(a))
+      .slice(0, 5)
+      .forEach((e) => eat.set(e.id, e));
+  }
+  for (const e of np.eat.slice().sort((a, b) => info(b) - info(a))) {
+    if (eat.size >= limits.eat) break;
+    eat.set(e.id, e);
+  }
+  const round = <T extends GeoPoint & { distanceKm: number }>(x: T): T => ({
+    ...x,
+    lat: Math.round(x.lat * 1e5) / 1e5,
+    lon: Math.round(x.lon * 1e5) / 1e5,
+    distanceKm: Math.round(x.distanceKm * 100) / 100,
+  });
+  return {
+    eat: [...eat.values()].map(round),
+    sleep: np.sleep
+      .slice()
+      .sort((a, b) => b.features.length * 0.5 - b.distanceKm * 0.2 - (a.features.length * 0.5 - a.distanceKm * 0.2))
+      .slice(0, limits.sleep)
+      .map(round),
+    sights: np.sights
+      .slice()
+      .sort((a, b) => a.distanceKm - b.distanceKm)
+      .slice(0, limits.sights)
+      .map(round),
+  };
 }

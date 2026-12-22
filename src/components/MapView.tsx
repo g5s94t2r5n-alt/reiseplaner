@@ -35,7 +35,7 @@ export function MapView({
   return (
     <div className="map">
       <MapContainer center={pts[0]} zoom={5} scrollWheelZoom={false} style={{ height: '100%', width: '100%' }}>
-        <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
+        <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" crossOrigin="" />
         {plan.legs.map((l, i) => {
           const r = routed[i];
           const line: [number, number][] = r ? r.geometry : [[l.from.lat, l.from.lon], [l.to.lat, l.to.lon]];
