@@ -138,17 +138,4 @@ export interface Trip {
   /** Orte, die auf jeden Fall in die Route sollen */
   pinned?: string[];
   costs?: Partial<CostSettings>;
-  /** Gemeinsam planen: verschlüsselt über den Sync-Server abgeglichen */
-  sync?: TripSync;
-}
-
-export interface TripSync {
-  /** zufällige Kennung beim Server */
-  id: string;
-  /** AES-Schlüssel, verlässt das Gerät nur im Einladungslink */
-  key: string;
-  /** zuletzt bekannte Server-Version */
-  version: number;
-  /** updatedAt der Reise beim letzten Abgleich */
-  syncedAt: number;
 }

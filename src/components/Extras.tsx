@@ -13,7 +13,6 @@ import { go } from '../nav';
 import { useTrips } from '../store';
 import type { CostSettings, GeoPoint, Trip } from '../types';
 import { useNearby, usePlaceName, useWeather } from './hooks';
-import { SyncSection } from './Sync';
 
 /* ---------- Übernachtung auf langen Etappen ---------- */
 
@@ -209,7 +208,6 @@ export function ShareCard({ trip, routePoints, onClose }: { trip: Trip; routePoi
         </div>
       </div>
       {url && <input className="share-url" readOnly value={url} onFocus={(e) => e.target.select()} aria-label="Link zur Reise" />}
-      <SyncSection trip={trip} />
       <h3>Route in Google Maps</h3>
       <div className="share-actions">
         {maps.map((m, i) => (

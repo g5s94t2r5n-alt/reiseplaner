@@ -5,7 +5,7 @@ name: Ortsdaten
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 3 1 * *' # am 1. jedes Monats
+    - cron: '17 3 * * 1' # montags; jedes Ziel wird höchstens einmal am Tag geladen
 
 permissions:
   contents: write
@@ -37,7 +37,8 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             git commit -m "Ortsdaten aus OpenStreetMap aktualisiert"
-            git push
+            git pull --rebase origin main
+            git push origin HEAD:main
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
       - name: App neu veröffentlichen

@@ -3,7 +3,7 @@
  * aus OpenStreetMap (Overpass) und schreibt sie nach public/data/places.json.
  * Läuft im GitHub-Workflow „Ortsdaten“ (monatlich oder per Hand): npm run places
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { DESTINATIONS } from '../src/data/destinations';
 import { compactPlaces, parseElements, type PlacesFile } from '../src/api/places';
 import type { OsmElement } from '../src/api/overpass';
@@ -18,7 +18,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function query(lat: number, lon: number): string {
   const at = `${lat.toFixed(4)},${lon.toFixed(4)}`;
-  return `[out:json][timeout:60];
+  return `[out:json][timeout:180];
 (
   nwr(around:6000,${at})[amenity~"^(restaurant|cafe|fast_food)$"][name];
   nwr(around:6000,${at})[shop=bakery][name];
@@ -32,17 +32,19 @@ out center tags qt;`;
 async function fetchElements(lat: number, lon: number): Promise<OsmElement[]> {
   const ql = query(lat, lon);
   let last: unknown;
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     const url = ENDPOINTS[attempt % ENDPOINTS.length];
     try {
       const res = await fetch(url, {
         method: 'POST',
         body: new URLSearchParams({ data: ql }),
         headers: { 'User-Agent': 'norwegen-camper-reiseplaner (GitHub Actions)' },
-        signal: AbortSignal.timeout(90000),
+        signal: AbortSignal.timeout(200000),
       });
       if (!res.ok) throw new Error(`${url} ${res.status}`);
-      const json = (await res.json()) as { elements: OsmElement[] };
+      const json = (await res.json()) as { elements: OsmElement[]; remark?: string };
+      // Bei Zeitüberschreitung liefert Overpass trotzdem 200, aber mit Hinweis und unvollständigen Daten
+      if (json.remark && /error|timed out|timeout/i.test(json.remark)) throw new Error(`${url}: ${json.remark}`);
       return json.elements;
     } catch (e) {
       last = e;
@@ -53,25 +55,53 @@ async function fetchElements(lat: number, lon: number): Promise<OsmElement[]> {
   throw last;
 }
 
-const out: PlacesFile = { generated: new Date().toISOString().slice(0, 10), places: {} };
+/**
+ * Arbeitet in Etappen: Ziele ohne Daten zuerst, dann die ältesten. Nach höchstens BUDGET_MIN Minuten
+ * wird gespeichert, was da ist; der nächste Lauf macht weiter. Fehlschläge behalten die alten Daten.
+ */
+const FILE = 'public/data/places.json';
+const BUDGET_MIN = Number(process.env.BUDGET_MIN ?? 35);
+const started = Date.now();
+const prev: PlacesFile & { updated?: Record<string, string> } = existsSync(FILE)
+  ? JSON.parse(readFileSync(FILE, 'utf8'))
+  : { generated: '', places: {} };
+const updated: Record<string, string> = prev.updated ?? {};
+const out: PlacesFile & { updated: Record<string, string> } = { generated: prev.generated, places: { ...prev.places }, updated };
+const today = new Date().toISOString().slice(0, 10);
+const ids = new Set(DESTINATIONS.map((d) => d.id));
+for (const id of Object.keys(out.places)) if (!ids.has(id)) delete out.places[id];
+const queue = DESTINATIONS.slice().sort((a, b) => (updated[a.id] ?? '').localeCompare(updated[b.id] ?? ''));
+
+const save = () => {
+  const dates = DESTINATIONS.map((d) => updated[d.id]).filter(Boolean).sort();
+  out.generated = dates[0] ?? today; // ältester Stand zählt
+  mkdirSync('public/data', { recursive: true });
+  writeFileSync(FILE, JSON.stringify(out));
+};
+
+let done = 0;
 let failed = 0;
-for (const d of DESTINATIONS) {
+for (const d of queue) {
+  if (updated[d.id] === today) continue;
+  if (Date.now() - started > BUDGET_MIN * 60000) {
+    console.log('Zeitbudget erreicht, der nächste Lauf macht weiter.');
+    break;
+  }
   console.log(`${d.id} …`);
   try {
     const els = await fetchElements(d.lat, d.lon);
     const c = compactPlaces(parseElements(d, els));
     out.places[d.id] = { lat: d.lat, lon: d.lon, ...c };
+    updated[d.id] = today;
+    done++;
     console.log(`  ${c.eat.length} Lokale, ${c.sleep.length} Plätze, ${c.sights.length} Sehenswürdigkeiten`);
+    save();
   } catch (e) {
     failed++;
     console.error(`  übersprungen: ${(e as Error).message}`);
   }
-  await sleep(2000);
+  await sleep(3000);
 }
-if (failed > DESTINATIONS.length / 4) {
-  console.error(`${failed} Ziele fehlgeschlagen, Datei wird nicht geschrieben.`);
-  process.exit(1);
-}
-mkdirSync('public/data', { recursive: true });
-writeFileSync('public/data/places.json', JSON.stringify(out));
-console.log(`Fertig: ${Object.keys(out.places).length} Ziele, ${failed} fehlgeschlagen.`);
+save();
+const missing = DESTINATIONS.filter((d) => !out.places[d.id]).length;
+console.log(`Fertig: ${done} aktualisiert, ${failed} fehlgeschlagen, ${missing} Ziele noch ohne Daten.`);
