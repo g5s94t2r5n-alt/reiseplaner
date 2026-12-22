@@ -11,7 +11,6 @@ import type { OsmElement } from '../src/api/overpass';
 const ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
 ];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -68,6 +67,7 @@ const prev: PlacesFile & { updated?: Record<string, string> } = existsSync(FILE)
 const updated: Record<string, string> = prev.updated ?? {};
 const out: PlacesFile & { updated: Record<string, string> } = { generated: prev.generated, places: { ...prev.places }, updated };
 const today = new Date().toISOString().slice(0, 10);
+const addDaysISO = (iso: string, n: number) => new Date(Date.parse(iso) + n * 86400000).toISOString().slice(0, 10);
 const ids = new Set(DESTINATIONS.map((d) => d.id));
 for (const id of Object.keys(out.places)) if (!ids.has(id)) delete out.places[id];
 const queue = DESTINATIONS.slice().sort((a, b) => (updated[a.id] ?? '').localeCompare(updated[b.id] ?? ''));
@@ -82,7 +82,7 @@ const save = () => {
 let done = 0;
 let failed = 0;
 for (const d of queue) {
-  if (updated[d.id] === today) continue;
+  if (updated[d.id] && updated[d.id] > addDaysISO(today, -7)) continue; // höchstens wöchentlich neu laden
   if (Date.now() - started > BUDGET_MIN * 60000) {
     console.log('Zeitbudget erreicht, der nächste Lauf macht weiter.');
     break;

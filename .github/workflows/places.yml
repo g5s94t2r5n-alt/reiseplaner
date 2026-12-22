@@ -5,7 +5,7 @@ name: Ortsdaten
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 3 * * 1' # montags; jedes Ziel wird höchstens einmal am Tag geladen
+    - cron: '17 3 * * *' # täglich nachts; jedes Ziel wird höchstens einmal pro Woche neu geladen
 
 permissions:
   contents: write
