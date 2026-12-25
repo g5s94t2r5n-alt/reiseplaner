@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react';
 import { rankCampsites, rankEateries, type Campsite, type Eatery } from '../api/places';
 import { FOOD_STYLES } from '../data/interests';
-import { formatDay } from '../lib/dates';
+import { addDays, formatDay, tripMonths } from '../lib/dates';
 import { planTrip, type Leg, type Plan, type PlannedStop } from '../planner/plan';
 import { feedbackTags, type Scored } from '../planner/score';
+import { activitiesFor } from '../planner/activities';
 import { useTrips } from '../store';
 import type { Place, Trip } from '../types';
 import { useLegChecks, useLegs, useMatrixHours, useNearby } from './hooks';
 import { DESTINATIONS } from '../data/destinations';
 import { GATEWAYS } from '../data/gateways';
+import { roadworksOnRoute } from '../data/roadworks';
 import { directionsUrl } from '../lib/gmaps';
 import type { LegCheck } from '../planner/roadcheck';
 import { CostCard, OfflinePrep, OvernightHints, ShareCard, WeatherLine } from './Extras';
@@ -66,6 +68,10 @@ export function PlanView({ trip }: { trip: Trip }) {
   const tollFailed = checks.some((c) => c?.failed);
   const tollNok = allChecked && !tollFailed ? checks.reduce((n, c) => n + (c?.tollNok ?? 0), 0) : null;
   const tooLow = checks.flatMap((c) => c?.tooLow ?? []);
+  const roadworks = useMemo(() => {
+    const line = routed.flatMap((x) => x?.geometry.map(([lat, lon]) => ({ lat, lon })) ?? []);
+    return roadworksOnRoute(line, plan.days[plan.norwayFrom - 1]?.date ?? '', plan.days[plan.norwayTo - 1]?.date ?? '');
+  }, [routed, plan]);
   const norwayNights = plan.norwayTo - plan.norwayFrom;
   const transitKm = plan.transit ? plan.transit.out.km + plan.transit.back.km : 0;
   const routePoints = [
@@ -133,6 +139,19 @@ export function PlanView({ trip }: { trip: Trip }) {
           </p>
         </div>
       )}
+      {roadworks.map((w) => (
+        <div key={w.id} className="note note-warn">
+          <span className="note-icon" aria-hidden>
+            🚧
+          </span>
+          <p>
+            <strong>{w.title}.</strong> {w.text}{' '}
+            <a href={w.url} target="_blank" rel="noreferrer">
+              Aktuelle Lage
+            </a>
+          </p>
+        </div>
+      ))}
       {plan.warnings.map((w) => (
         <div key={w} className="note note-warn">
           <span className="note-icon" aria-hidden>
@@ -300,6 +319,7 @@ function StopCard({
   const [open, setOpen] = useState(false);
   const d = stop.dest;
   const pinned = trip.pinned?.includes(d.id);
+  const todo = activitiesFor(d, trip.settings, tripMonths(addDays(trip.settings.startDate, stop.arriveDay - 1), stop.nights));
   return (
     <article className="stop" id={`stop-${d.id}`}>
       <header>
@@ -313,8 +333,9 @@ function StopCard({
         </div>
       </header>
       <p>{d.summary}</p>
-      {stop.scored.matches.length > 0 && (
+      {(stop.scored.matches.length > 0 || stop.scored.badge) && (
         <div className="tags">
+          {stop.scored.badge && <span className="tag">{stop.scored.badge === 'Klassiker' ? '⭐' : '💎'} {stop.scored.badge}</span>}
           {stop.scored.matches.slice(0, 4).map((m) => (
             <span key={m.id} className="tag">
               {m.icon} {m.label}
@@ -323,8 +344,8 @@ function StopCard({
         </div>
       )}
       <ul className="todo">
-        {d.todo.map((t) => (
-          <li key={t}>{t}</li>
+        {todo.map((t) => (
+          <li key={t.text}>{t.text}</li>
         ))}
       </ul>
       <WeatherLine stop={stop} startDate={trip.settings.startDate} />
@@ -468,9 +489,6 @@ function DayList({ plan }: { plan: Plan }) {
   return (
     <ol className="days">
       {plan.days.map((d) => {
-        const stop = d.stopId ? plan.stops.find((s) => s.dest.id === d.stopId) : null;
-        const idx = stop ? plan.days.filter((x) => x.stopId === d.stopId && x.day < d.day).length : 0;
-        const idea = stop ? stop.dest.todo[idx % stop.dest.todo.length] : null;
         return (
           <li key={d.day} className={`day day-${d.kind}`}>
             <div className="day-date">
@@ -483,8 +501,13 @@ function DayList({ plan }: { plan: Plan }) {
                 {d.title}
                 {d.driveHours ? <span className="muted"> · ca. {fmtH(d.driveHours)}</span> : null}
               </div>
-              {idea && <div className="muted small">Idee: {idea}</div>}
+              {d.kind === 'stay' && !d.ideas?.length && <div className="muted small">Ruhetag: ausschlafen und genießen</div>}
               {d.passBy && d.passBy.length > 0 && <div className="muted small">Halt: {d.passBy.map((p) => p.name).join(', ')}</div>}
+              {d.ideas && d.ideas.length > 0 && (
+                <div className="muted small">
+                  {d.kind === 'stay' ? 'Ideen' : 'Nach der Ankunft'}: {d.ideas.join(' · ')}
+                </div>
+              )}
               {d.ferry && (
                 <div className="muted small">
                   ⛴️ Fähre {d.ferry.from} → {d.ferry.to}, ca. {String(d.ferry.hours).replace('.', ',')} Std.{d.ferry.overnight ? ', Nacht an Bord' : ''}

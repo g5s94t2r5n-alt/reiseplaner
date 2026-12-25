@@ -5,6 +5,33 @@ import type { Feedback, InterestId, Liking, TripSettings } from '../types';
 /** Gewicht je Vorliebe */
 const WEIGHT: Record<Liking, number> = { [-1]: -1.5, 0: 0, 1: 1, 2: 2.2 };
 
+/** Höhepunkte (3) zählen überproportional, „passt etwas“ (1) nur wenig */
+const STRENGTH = [0, 0.7, 2, 3.6];
+
+/** Bekanntheit als Qualitätsmerkmal: Klassiker sollen nicht hinter Durchschnittsorten verschwinden */
+const FAME_BONUS = [0, 0.4, 1.5, 3];
+
+/** Ohne eigene Vorlieben gilt, was die meisten an Norwegen lieben */
+const CLASSIC: Partial<Record<InterestId, Liking>> = { fjords: 1, scenicRoads: 1, waterfalls: 1, easyHikes: 1, towns: 1, islands: 1 };
+
+/** Jeder weitere Ort mit demselben Schwerpunkt zählt etwas weniger, damit die Route abwechslungsreich bleibt */
+const REPEAT = 0.86;
+
+/** Wert einer Auswahl von Orten als Ganzes, mit abnehmendem Reiz bei Wiederholung. */
+export function selectionValue(list: Scored[]): number {
+  const seen: Partial<Record<InterestId, number>> = {};
+  let sum = 0;
+  for (const sc of list.slice().sort((a, b) => b.score - a.score || a.dest.id.localeCompare(b.dest.id))) {
+    let v = sc.score;
+    for (const p of sc.parts) {
+      if (p.value > 0) v -= p.value * (1 - REPEAT ** (seen[p.id] ?? 0));
+      if ((sc.dest.tags[p.id] ?? 0) >= 2) seen[p.id] = (seen[p.id] ?? 0) + (sc.dest.nights === 0 ? 0.5 : 1);
+    }
+    sum += v;
+  }
+  return sum;
+}
+
 /** Nördlich davon sind Mitternachtssonne und Nordlicht realistisch */
 const ARCTIC_LAT = 66.3;
 
@@ -13,8 +40,10 @@ export interface Scored {
   score: number;
   /** passende Interessen, stärkste zuerst */
   matches: { id: InterestId; label: string; icon: string; strength: number }[];
-  /** Begründung in Worten */
-  reasons: string[];
+  /** Beitrag je Merkmal zur Bewertung (für Abwechslung in der Route) */
+  parts: { id: InterestId; value: number }[];
+  /** z. B. Klassiker oder Geheimtipp */
+  badge?: string;
 }
 
 /** Zählt ein Merkmal des Orts im Reisezeitraum? */
@@ -41,20 +70,29 @@ export function feedbackTags(d: Destination): string[] {
     .map(([t]) => t);
 }
 
+function withoutNeutral(p: Partial<Record<InterestId, Liking>>): Partial<Record<InterestId, Liking>> {
+  return Object.fromEntries(Object.entries(p).filter(([, v]) => v !== 0));
+}
+
 export function scoreDestination(d: Destination, s: TripSettings, months: number[], feedback: Feedback[] = []): Scored | null {
   if (!reachable(d, months)) return null;
   const fb = feedback.find((f) => f.id === d.id);
   if (fb && !fb.liked) return null;
 
-  const likes: Partial<Record<InterestId, Liking>> = { ...s.prefs.interests };
+  const own = Object.values(s.prefs.interests);
+  const likes: Partial<Record<InterestId, Liking>> = own.some((v) => v > 0) ? { ...s.prefs.interests } : { ...CLASSIC, ...withoutNeutral(s.prefs.interests) };
   if (s.travelers.children > 0 && (likes.family ?? 0) === 0) likes.family = 1;
 
   let score = 0;
   const matches: Scored['matches'] = [];
+  const parts: Scored['parts'] = [];
   for (const [tag, strength] of Object.entries(d.tags) as [InterestId, number][]) {
     if (!tagActive(d, tag, months)) continue;
     const w = WEIGHT[likes[tag] ?? 0];
-    score += w * strength;
+    if (w === 0) continue;
+    const value = w * STRENGTH[strength];
+    score += value;
+    parts.push({ id: tag, value });
     if (w > 0) {
       const def = INTERESTS.find((i) => i.id === tag)!;
       matches.push({ id: tag, label: def.label, icon: def.icon, strength });
@@ -70,17 +108,12 @@ export function scoreDestination(d: Destination, s: TripSettings, months: number
     score += (f.liked ? 0.4 : -0.5) * overlap;
   }
 
-  // Bekanntheit nur als kleiner Bonus, wenn der Ort überhaupt passt
-  if (score > 0) score += d.fame * 0.6;
+  if (score >= 0) score += FAME_BONUS[d.fame];
   if (fb?.liked) score += 3;
 
-  const reasons: string[] = [];
-  if (matches.length) reasons.push(`Passt zu: ${matches.slice(0, 3).map((m) => m.label).join(', ')}`);
-  if (d.fame === 3) reasons.push('Einer der bekanntesten Orte Norwegens');
-  if (d.fame === 1 && score > 0) reasons.push('Eher ein Geheimtipp');
-  if (fb?.liked) reasons.push('Hat euch gefallen');
+  const badge = d.fame === 3 ? 'Klassiker' : d.fame === 1 && score > 0 ? 'Geheimtipp' : undefined;
 
-  return { dest: d, score: Math.round(score * 10) / 10, matches, reasons };
+  return { dest: d, score: Math.round(score * 10) / 10, matches, parts, badge };
 }
 
 export function rankDestinations(s: TripSettings, months: number[], feedback: Feedback[] = []): Scored[] {

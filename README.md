@@ -4,7 +4,10 @@ Private Web-App zur Planung von Camper-Reisen durch Norwegen.
 
 Du gibst ein, wann ihr fahrt, wie lange ihr Zeit habt, wo ihr ankommt (Fähre ab Kiel, Hirtshals, Strömstad oder über Schweden) und wo die Reise endet, dazu Maße des Campers, Mitreisende, Fahrzeit pro Tag, Tempo und was euch gefällt. Die App
 
-- **wählt Ziele** aus 55 handverlesenen Orten (Fjorde, Gletscher, Panoramastraßen, Lofoten, Städte …), gewichtet nach euren Vorlieben (👎 / – / 👍 / ❤️) und der Reisezeit (gesperrte Pässe, Mitternachtssonne, Nordlicht, Papageientaucher),
+- **wählt Ziele** aus 88 handverlesenen Orten (Fjorde, Gletscher, Panoramastraßen, Lofoten, Städte …), gewichtet nach euren Vorlieben (👎 / – / 👍 / ❤️) und der Reisezeit (gesperrte Pässe, Mitternachtssonne, Nordlicht, Papageientaucher),
+- **achtet auf die Mischung**: Klassiker zählen mehr, Wiederholungen weniger, und auf langen Strecken liegt die Nacht möglichst an einem lohnenden Ort,
+- **schlägt für jeden Tag Unternehmungen vor**, passend zu Vorlieben, Mitreisenden und Monat,
+- **warnt vor langen Sperrungen** auf der Route (`src/data/roadworks.ts`, von Hand gepflegt),
 - **plant Route und Nächte** mit Ruhetagen und Übernachtungen unterwegs, wenn eine Etappe länger als die gewünschte Tagesfahrzeit ist,
 - **zeigt Karte und Tagesplan** mit echten Fahrzeiten und Fähren (OSRM),
 - **schlägt pro Ziel** Aktivitäten, Camper-Hinweise sowie Restaurants, Cafés, Campingplätze und Stellplätze aus OpenStreetMap vor, sortiert nach Essensvorlieben, Preisniveau und Fahrzeuglänge,
